@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>LizD2 · 仓库道具管理</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>◆</text></svg>" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand"><span class="logo">◆</span> LIZD2 <small>VAULT MANAGER</small></div>
+      <div class="top-actions">
+        <span id="status" class="status">初始化中…</span>
+        <button id="btnLogin" class="btn primary hidden">Bungie 登录</button>
+        <button id="btnRefresh" class="btn ghost hidden">刷新库存</button>
+        <button id="btnLogout" class="btn ghost hidden">退出</button>
+        <button id="btnSettings" class="btn ghost">设置</button>
+      </div>
+    </header>
+
+    <main id="main">
+      <section id="loginView" class="hero hidden">
+        <div class="heroCard">
+          <div class="heroIcon">◆</div>
+          <h1>把 1300 格仓库理清楚</h1>
+          <p>直接读取你的 Destiny 2 仓库与角色装备，找出完全重复的 Roll，<br>并预演「最优装备自动锁定」清单，确认后再执行。</p>
+          <div class="heroBtns">
+            <button id="btnHeroLogin" class="btn primary lg">使用 Bungie 账号登录</button>
+          </div>
+          <div class="heroFoot">
+            <span>纯静态页面 · 无自建服务器 · 不分解任何道具</span>
+            <span class="tiny">OAuth 令牌只保存在本机浏览器</span>
+          </div>
+        </div>
+      </section>
+
+      <section id="dashView" class="hidden">
+        <div id="stats" class="stats"></div>
+        <nav class="tabs" id="tabs">
+          <button data-tab="vault" class="active">仓库总览</button>
+          <button data-tab="dupes">重复分组</button>
+          <button data-tab="plan">锁定预演</button>
+        </nav>
+        <div id="tabContent"></div>
+      </section>
+    </main>
+
+    <aside id="detail" class="detail hidden"></aside>
+    <div id="modal" class="modal hidden"></div>
+    <div id="toast" class="toast"></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

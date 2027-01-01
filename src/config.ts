@@ -1,0 +1,41 @@
+export interface AppConfig {
+  apiKey: string;
+  clientId: string;
+  redirectUri: string;
+}
+
+const LOCAL_KEY = 'lizd2_cfg';
+
+export async function loadConfig(): Promise<AppConfig> {
+  const base = import.meta.env.BASE_URL || '/LizD2/';
+  const redirectUri = location.origin.replace(/\/$/, '') + base;
+
+  let fileCfg: { apiKey?: string; clientId?: string } = {};
+  try {
+    const res = await fetch(base + 'config.json', { cache: 'no-store' });
+    if (res.ok) fileCfg = await res.json();
+  } catch {
+    /* config.json 可选 */
+  }
+
+  let local: { apiKey?: string; clientId?: string } = {};
+  try {
+    local = JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}');
+  } catch {
+    /* ignore */
+  }
+
+  return {
+    apiKey: local.apiKey || fileCfg.apiKey || '',
+    clientId: local.clientId || fileCfg.clientId || '',
+    redirectUri,
+  };
+}
+
+export function saveLocalConfig(apiKey: string, clientId: string): void {
+  localStorage.setItem(LOCAL_KEY, JSON.stringify({ apiKey: apiKey.trim(), clientId: clientId.trim() }));
+}
+
+export function clearLocalConfig(): void {
+  localStorage.removeItem(LOCAL_KEY);
+}
