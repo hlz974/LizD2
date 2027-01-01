@@ -227,6 +227,7 @@ function showLogin(): void {
   $('workbench').classList.add('hidden');
   $('detail').classList.add('hidden');
   $('btnLogin').classList.remove('hidden');
+  $('btnLogin').textContent = 'Bungie 登录';
   $('btnRefresh').classList.add('hidden');
   $('btnLogout').classList.add('hidden');
   status('未登录');
@@ -270,9 +271,12 @@ async function loadAll(force = false): Promise<void> {
     if (force) toast('库存已刷新');
   } catch (e: any) {
     const msg = e?.message || '加载失败，请检查凭证与 OAuth 回调配置';
+    if (/过期|重新登录|authorization|expired|invalid|token/i.test(msg)) clearToken();
     status(`加载失败：${msg}`, 'err');
     $('status').title = msg;
     $('btnRefresh').classList.remove('hidden');
+    $('btnLogin').classList.remove('hidden');
+    $('btnLogin').textContent = '重新登录';
     toast(msg);
     console.error(e);
   }
