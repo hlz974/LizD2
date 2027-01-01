@@ -233,8 +233,11 @@ async function loadAll(force = false): Promise<void> {
     render();
     if (force) toast('库存已刷新');
   } catch (e: any) {
-    status('加载失败', 'err');
-    toast(e.message || '加载失败，请检查凭证与 OAuth 回调配置');
+    const msg = e?.message || '加载失败，请检查凭证与 OAuth 回调配置';
+    status(`加载失败：${msg}`, 'err');
+    $('status').title = msg;
+    $('btnRefresh').classList.remove('hidden');
+    toast(msg);
     console.error(e);
   }
 }

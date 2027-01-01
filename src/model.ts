@@ -56,9 +56,14 @@ function resolveClassType(def: any): number {
   return 3;
 }
 
-function resolveClassName(def: any, manifest: Manifest): string {
-  const classDef = manifest.tables.DestinyClassDefinition?.[String(def?.classHash ?? '')];
-  return manifest.nameOf(classDef) || manifest.className(resolveClassType(def));
+function classNameOf(classDef: any, manifest: Manifest): string {
+  return manifest.nameOf(classDef) || manifest.className(resolveClassType(classDef));
+}
+
+/** 道具定义里带 classHash，需到 DestinyClassDefinition 表取职业名 */
+function resolveClassName(itemDef: any, manifest: Manifest): string {
+  const classDef = manifest.tables.DestinyClassDefinition?.[String(itemDef?.classHash ?? '')];
+  return classNameOf(classDef, manifest);
 }
 
 export function extractCharacters(profile: any, manifest: Manifest): CharacterInfo[] {
@@ -66,9 +71,10 @@ export function extractCharacters(profile: any, manifest: Manifest): CharacterIn
   const counts: Record<string, number> = {};
   return Object.keys(chars).map((id) => {
     const c = chars[id];
-    const classDef = manifest.def(c.classHash);
+    // character.classHash 本身就是 DestinyClassDefinition 的 hash
+    const classDef = manifest.tables.DestinyClassDefinition?.[String(c.classHash)];
     const classType = resolveClassType(classDef);
-    const className = resolveClassName(classDef, manifest);
+    const className = classNameOf(classDef, manifest);
     counts[className] = (counts[className] || 0) + 1;
     return {
       id,
