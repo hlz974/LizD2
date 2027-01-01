@@ -292,7 +292,7 @@ function renderHeader(dupes: Set<string>, best: Set<string>): void {
         ${c.background ? `<div class="shade" style="background-image:url('${esc(c.background)}');background-size:cover;background-position:center;opacity:.65"></div>` : '<div class="shade"></div>'}
         <div class="inner">
           ${c.emblem ? `<img class="emblem" src="${esc(c.emblem)}" alt="" />` : '<div class="emblem vaultIcon">◆</div>'}
-          <div class="meta"><b>${esc(c.className)}</b><small>Lv.${c.level} · ${items.length} 件${nDupe ? ` · ${nDupe} 重复` : ''}</small></div>
+          <div class="meta"><b>${esc(c.className)}</b><small>${items.length} 件${nDupe ? ` · ${nDupe} 重复` : ''}</small></div>
           <div class="power">${power || ''}</div>
         </div>
         <div class="dropHint">＋ 拖入以转移到 ${esc(c.className)}</div>
@@ -383,23 +383,34 @@ function renderInventory(dupes: Set<string>, best: Set<string>): void {
     );
     if (!catBuckets.length) return '';
     const catCollapsed = COLLAPSED_CATS.has(cat.key);
+    // DIM 把「已装备」单独放在武器/护甲类别顶部，角色各装备槽横排，与仓库列同排对齐
+    const equippedRow = !catCollapsed && (cat.key === 'weapons' || cat.key === 'armor')
+      ? `<div class="store-row" data-row-equip="${cat.key}">
+          <div class="bucketLabel"><b>已装备</b><small>EQUIPPED</small></div>
+          ${storeList.map((s) => {
+            if (s.key === 'vault') return '<div class="store-cell empty"></div>';
+            const eq = filtered.filter((i) =>
+              i.ownerId === s.key && i.equipped && cat.buckets.includes(i.bucketHash));
+            return `<div class="store-cell ${eq.length ? '' : 'empty'}" data-drop="char" data-char="${esc(s.key)}">
+              <div class="equip-strip">${eq.map((i) => `
+                <div class="equip-slot" data-drop="equip" data-char="${esc(s.key)}"
+                  data-bucket="${esc(String(i.bucketHash))}"
+                  title="${esc(`${i.name}（${i.power}）· 拖出可转移，拖入可替换`)}">
+                  ${tile(i, dupes, best, true)}
+                </div>`).join('')}</div>
+            </div>`;
+          }).join('')}
+        </div>`
+      : '';
     const rows = catCollapsed ? '' : catBuckets.map((bk) => {
       const rowCollapsed = COLLAPSED.has(bk);
       const label = filtered.find((i) => (i.bucketHash ? String(i.bucketHash) : i.category) === bk)?.category || bk;
       const cellHtml = storeList.map((s) => {
         const arr = byStoreBucket.get(`${s.key}|${bk}`) || [];
         const isVault = s.key === 'vault';
-        const equipped = !isVault ? arr.find((i) => i.equipped) : undefined;
         const bag = arr.filter((i) => !i.equipped);
         const dropAttr = isVault ? 'data-drop="vault"' : `data-drop="char" data-char="${esc(s.key)}"`;
-        const equipHtml = !isVault
-          ? `<div class="equipped-item" data-drop="equip" data-char="${esc(s.key)}" data-bucket="${esc(bk)}"
-               title="${equipped ? esc(`${equipped.name}（${equipped.power}）· 拖出可转移，拖入可替换`) : '拖入以装备'}">
-               ${equipped ? tile(equipped, dupes, best, true) : ''}
-             </div>`
-          : '';
-        return `<div class="store-cell ${arr.length ? '' : 'empty'}" ${dropAttr} data-char="${esc(s.key)}">
-          ${equipHtml}
+        return `<div class="store-cell ${bag.length ? '' : 'empty'}" ${dropAttr} data-char="${esc(s.key)}">
           ${rowCollapsed ? '' : `<div class="sub-bucket">${bag.map((i) => tile(i, dupes, best)).join('')}</div>`}
         </div>`;
       }).join('');
@@ -414,7 +425,7 @@ function renderInventory(dupes: Set<string>, best: Set<string>): void {
       <b>${esc(cat.label)}</b><small>${esc(cat.en)}</small>
       <span class="tiny">${catBuckets.length} 个部位</span>
       <span class="toggle">${catCollapsed ? '▸' : '▾'}</span>
-    </div>${rows}`;
+    </div>${equippedRow}${rows}`;
   }).join('');
 
   $('tabContent').innerHTML = html || '<div class="note" style="margin:16px">没有匹配的道具，试试清空搜索或关闭筛选。</div>';

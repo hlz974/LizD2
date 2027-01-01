@@ -44,14 +44,31 @@ export interface CharacterInfo {
   background: string;
 }
 
+/** 中文 Manifest 的 classType 可能是数字，也可能是 Titan/Hunter/Warlock 字符串 */
+function resolveClassType(def: any): number {
+  const v = def?.classType;
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string') {
+    if (/titan|泰坦/i.test(v)) return 0;
+    if (/hunter|猎人/i.test(v)) return 1;
+    if (/warlock|术士/i.test(v)) return 2;
+  }
+  return 3;
+}
+
+function resolveClassName(def: any, manifest: Manifest): string {
+  const classDef = manifest.tables.DestinyClassDefinition?.[String(def?.classHash ?? '')];
+  return manifest.nameOf(classDef) || manifest.className(resolveClassType(def));
+}
+
 export function extractCharacters(profile: any, manifest: Manifest): CharacterInfo[] {
   const chars: Record<string, any> = profile.characters?.data || {};
   const counts: Record<string, number> = {};
   return Object.keys(chars).map((id) => {
     const c = chars[id];
-    const classType = typeof manifest.def(c.classHash)?.classType === 'number'
-      ? manifest.def(c.classHash).classType : 3;
-    const className = manifest.className(classType);
+    const classDef = manifest.def(c.classHash);
+    const classType = resolveClassType(classDef);
+    const className = resolveClassName(classDef, manifest);
     counts[className] = (counts[className] || 0) + 1;
     return {
       id,
@@ -75,9 +92,8 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
   const charNames: Record<string, string> = {};
   const counts: Record<string, number> = {};
   for (const cid of charIds) {
-    const classHash = chars[cid]?.classHash;
-    const cls = manifest.def(classHash)?.classType;
-    const base = manifest.className(typeof cls === 'number' ? cls : 3);
+    const classDef = manifest.def(chars[cid]?.classHash);
+    const base = resolveClassName(classDef, manifest);
     counts[base] = (counts[base] || 0) + 1;
     charNames[cid] = `${base} ${counts[base]}`;
   }
@@ -179,6 +195,9 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
         : 'other';
     const rarity = def?.inventory?.tierType ?? 0;
     const rarityName = def?.inventory?.tierTypeName || '';
+    // DIM 以道具定义的 bucketTypeHash 为唯一分桶依据：仓库与角色同类型武器/护甲必须落在同一桶行
+    const bucketHash = def?.inventory?.bucketTypeHash || it.bucketHash || 0;
+    const classType = resolveClassType(def);
 
     result.push({
       id,
@@ -187,8 +206,8 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
       icon: 'https://www.bungie.net' + manifest.iconOf(def),
       rarity,
       rarityName,
-      bucketHash: it.bucketHash || def?.inventory?.bucketTypeHash || 0,
-      category: manifest.bucketName(it.bucketHash || def?.inventory?.bucketTypeHash || 0),
+      bucketHash,
+      category: manifest.bucketName(bucketHash),
       kind,
       owner: entry.owner,
       ownerId: entry.ownerId,
@@ -198,8 +217,8 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
       locked: it.lockState === 1,
       lockable: !!it.lockable,
       power: instance?.primaryStat?.value || instance?.itemLevel || 0,
-      classType: typeof def?.classType === 'number' ? def.classType : 3,
-      className: manifest.className(typeof def?.classType === 'number' ? def.classType : 3),
+      classType,
+      className: resolveClassName(def, manifest),
       stats,
       selectedPerks: [...new Set(selectedPerks)].sort(),
       slotPerks,
