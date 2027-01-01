@@ -145,6 +145,16 @@ export async function bungieGet<T = any>(
   return json;
 }
 
+export class BungieApiError extends Error {
+  code: number;
+  status: string;
+  constructor(code: number, status: string, message: string) {
+    super(`${status}: ${message}`);
+    this.code = code;
+    this.status = status;
+  }
+}
+
 export async function bungiePost<T = any>(
   path: string,
   body: Record<string, unknown>,
@@ -160,11 +170,28 @@ export async function bungiePost<T = any>(
     },
     body: JSON.stringify(body),
   });
-  const json = (await res.json()) as BungieResponse<T>;
+  let json: BungieResponse<T>;
+  try {
+    json = (await res.json()) as BungieResponse<T>;
+  } catch {
+    throw new Error(`Bungie 返回异常 (HTTP ${res.status})`);
+  }
   if (json.ErrorCode !== 1) {
-    throw new Error(`${json.ErrorStatus}: ${json.Message}`);
+    throw new BungieApiError(json.ErrorCode, json.ErrorStatus || 'Error', json.Message || '');
   }
   return json;
+}
+
+/** Bungie 要求每次写操作间隔至少 0.1s，这里串行排队并留足余量 */
+let actionQueue: Promise<unknown> = Promise.resolve();
+export function serializeAction<T>(fn: () => Promise<T>): Promise<T> {
+  const next = actionQueue.then(async () => {
+    const r = await fn();
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    return r;
+  });
+  actionQueue = next.catch(() => {});
+  return next;
 }
 
 export async function getDestinyAccounts(
@@ -221,15 +248,71 @@ export async function setItemLockState(
   apiKey: string,
   token: string,
 ): Promise<void> {
-  await bungiePost(
-    '/Platform/Destiny2/Actions/Items/SetLockState/',
-    {
-      itemId: itemInstanceId,
-      characterId,
-      membershipType: account.membershipType,
-      state,
-    },
-    apiKey,
-    token,
+  await serializeAction(() =>
+    bungiePost(
+      '/Platform/Destiny2/Actions/Items/SetLockState/',
+      {
+        itemId: itemInstanceId,
+        characterId,
+        membershipType: account.membershipType,
+        state,
+      },
+      apiKey,
+      token,
+    ),
+  );
+}
+
+/** 转移道具：仓库→角色、角色→仓库、角色→另一角色 */
+export async function transferItem(
+  account: DestinyAccount,
+  opts: {
+    itemId: string;
+    itemHash: number;
+    quantity: number;
+    sourceCharacterId: string;
+    targetCharacterId: string | 'vault';
+  },
+  apiKey: string,
+  token: string,
+): Promise<void> {
+  const toVault = opts.targetCharacterId === 'vault';
+  await serializeAction(() =>
+    bungiePost(
+      '/Platform/Destiny2/Actions/Items/TransferItem/',
+      {
+        // 目标为仓库时，characterId 传来源角色；目标为角色时，传目标角色
+        characterId: toVault ? opts.sourceCharacterId : opts.targetCharacterId,
+        membershipType: account.membershipType,
+        itemId: opts.itemId,
+        itemReferenceHash: opts.itemHash,
+        stackSize: Math.max(1, opts.quantity),
+        transferToVault: toVault,
+      },
+      apiKey,
+      token,
+    ),
+  );
+}
+
+/** 装备道具（道具必须已在该角色背包内） */
+export async function equipItem(
+  account: DestinyAccount,
+  characterId: string,
+  itemInstanceId: string,
+  apiKey: string,
+  token: string,
+): Promise<void> {
+  await serializeAction(() =>
+    bungiePost(
+      '/Platform/Destiny2/Actions/Items/EquipItem/',
+      {
+        characterId,
+        membershipType: account.membershipType,
+        itemId: itemInstanceId,
+      },
+      apiKey,
+      token,
+    ),
   );
 }

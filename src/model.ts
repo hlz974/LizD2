@@ -28,6 +28,42 @@ export interface D2Item {
   crafted: boolean;
   exotic: boolean;
   quantity: number;
+  transferable: boolean;
+  equippable: boolean;
+  equippingLabel: string;
+}
+
+export interface CharacterInfo {
+  id: string;
+  classType: number;
+  className: string;
+  name: string;
+  level: number;
+  power: number;
+  emblem: string;
+  background: string;
+}
+
+export function extractCharacters(profile: any, manifest: Manifest): CharacterInfo[] {
+  const chars: Record<string, any> = profile.characters?.data || {};
+  const counts: Record<string, number> = {};
+  return Object.keys(chars).map((id) => {
+    const c = chars[id];
+    const classType = typeof manifest.def(c.classHash)?.classType === 'number'
+      ? manifest.def(c.classHash).classType : 3;
+    const className = manifest.className(classType);
+    counts[className] = (counts[className] || 0) + 1;
+    return {
+      id,
+      classType,
+      className,
+      name: `${className} ${counts[className]}`,
+      level: c.level || 0,
+      power: c.powerLevel || 0,
+      emblem: c.emblemPath ? 'https://www.bungie.net' + c.emblemPath : '',
+      background: c.emblemBackgroundPath ? 'https://www.bungie.net' + c.emblemBackgroundPath : '',
+    };
+  });
 }
 
 const WEAPON_CATEGORY = 1;
@@ -172,6 +208,9 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
       crafted,
       exotic: /exotic|异域/i.test(rarityName) || rarity === 6,
       quantity: it.quantity || 1,
+      transferable: !def?.nonTransferrable && it.transferStatus !== 2,
+      equippable: Boolean(def?.equippingBlock || def?.equippable),
+      equippingLabel: def?.equippingBlock?.uniqueLabel || '',
     });
   }
   return result;

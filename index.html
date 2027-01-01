@@ -19,32 +19,28 @@
       </div>
     </header>
 
-    <main id="main">
-      <section id="loginView" class="hero hidden">
-        <div class="heroCard">
-          <div class="heroIcon">◆</div>
-          <h1>把 1300 格仓库理清楚</h1>
-          <p>直接读取你的 Destiny 2 仓库与角色装备，找出完全重复的 Roll，<br>并预演「最优装备自动锁定」清单，确认后再执行。</p>
-          <div class="heroBtns">
-            <button id="btnHeroLogin" class="btn primary lg">使用 Bungie 账号登录</button>
-          </div>
-          <div class="heroFoot">
-            <span>纯静态页面 · 无自建服务器 · 不分解任何道具</span>
-            <span class="tiny">OAuth 令牌只保存在本机浏览器</span>
-          </div>
+    <section id="loginView" class="hero hidden">
+      <div class="heroCard">
+        <div class="heroIcon">◆</div>
+        <h1>把 1300 格仓库理清楚</h1>
+        <p>直接读取你的 Destiny 2 仓库与角色装备，找出完全重复的 Roll，<br>拖拽装备到角色身上，并预演「最优装备自动锁定」清单。</p>
+        <div class="heroBtns">
+          <button id="btnHeroLogin" class="btn primary lg">使用 Bungie 账号登录</button>
         </div>
-      </section>
+        <div class="heroFoot">
+          <span>纯静态页面 · 无自建服务器 · 不分解任何道具</span>
+          <span class="tiny">OAuth 令牌只保存在本机浏览器</span>
+        </div>
+      </div>
+    </section>
 
-      <section id="dashView" class="hidden">
+    <div id="workbench" class="workbench hidden">
+      <aside id="sidebar" class="sidebar"></aside>
+      <main id="main" class="mainArea">
         <div id="stats" class="stats"></div>
-        <nav class="tabs" id="tabs">
-          <button data-tab="vault" class="active">仓库总览</button>
-          <button data-tab="dupes">重复分组</button>
-          <button data-tab="plan">锁定预演</button>
-        </nav>
         <div id="tabContent"></div>
-      </section>
-    </main>
+      </main>
+    </div>
 
     <aside id="detail" class="detail hidden"></aside>
     <div id="modal" class="modal hidden"></div>
