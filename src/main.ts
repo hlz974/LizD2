@@ -688,6 +688,32 @@ function clearDragVisual(): void {
   document.querySelectorAll('.dropOk,.dragover').forEach((el) => el.classList.remove('dropOk', 'dragover'));
 }
 
+/** 按鼠标 X 坐标定位所属栏位（角色或仓库），让整条栏位都是有效拖放区 */
+function columnAtX(x: number): { key: string; anchor: HTMLElement | null } {
+  const heads = $('dimHeader').querySelectorAll<HTMLElement>('[data-col]');
+  for (const h of heads) {
+    const r = h.getBoundingClientRect();
+    if (x >= r.left - varColPad() && x <= r.right + varColPad()) {
+      return { key: h.dataset.col || '', anchor: h };
+    }
+  }
+  return { key: '', anchor: null };
+}
+
+function varColPad(): number {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--col-pad')) || 8;
+}
+
+/** 整列联动高亮，拖到该栏位任意位置都能看到完整确认范围 */
+function highlightColumn(key: string): void {
+  document.querySelectorAll('.dragover').forEach((x) => x.classList.remove('dragover'));
+  if (!key) return;
+  document.querySelectorAll<HTMLElement>('[data-drop]').forEach((el) => {
+    const col = el.dataset.drop === 'vault' ? 'vault' : el.dataset.char;
+    if (col === key && el.classList.contains('dropOk')) el.classList.add('dragover');
+  });
+}
+
 function initDragAndDrop(): void {
   document.addEventListener('dragstart', (e) => {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-drag-id]');
@@ -702,25 +728,40 @@ function initDragAndDrop(): void {
   });
   document.addEventListener('dragover', (e) => {
     if (!DRAG_ID) return;
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
     const it = ITEMS.find((x) => x.id === DRAG_ID);
-    if (!el || !it || !canDropTo(el, it)) return;
+    if (!it) return;
+    // 先识别是否悬停在具体装备槽上（替换装备）
+    const slot = (e.target as HTMLElement).closest<HTMLElement>('[data-drop="equip"]');
+    if (slot && canDropTo(slot, it)) {
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      highlightColumn(slot.dataset.char || '');
+      slot.classList.add('dragover');
+      return;
+    }
+    // 否则按 X 坐标命中整条角色/仓库栏位
+    const { key, anchor } = columnAtX(e.clientX);
+    if (!anchor || !canDropTo(anchor, it)) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    document.querySelectorAll('.dragover').forEach((x) => x.classList.remove('dragover'));
-    el.classList.add('dragover');
+    highlightColumn(key);
   });
   document.addEventListener('drop', (e) => {
     if (!DRAG_ID) return;
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-drop]');
     const id = e.dataTransfer?.getData('text/plain') || DRAG_ID;
     const it = ITEMS.find((x) => x.id === id);
+    const slot = (e.target as HTMLElement).closest<HTMLElement>('[data-drop="equip"]');
     clearDragVisual();
-    if (!el || !it || !canDropTo(el, it)) return;
+    if (!it) return;
+    if (slot && canDropTo(slot, it)) {
+      e.preventDefault();
+      void performMove(it, slot.dataset.char!, true);
+      return;
+    }
+    const { key, anchor } = columnAtX(e.clientX);
+    if (!anchor || !canDropTo(anchor, it)) return;
     e.preventDefault();
-    if (el.dataset.drop === 'equip') void performMove(it, el.dataset.char!, true);
-    else if (el.dataset.drop === 'vault') void performMove(it, 'vault', false);
-    else void performMove(it, el.dataset.char!, false);
+    void performMove(it, key, false);
   });
   document.addEventListener('dragend', clearDragVisual);
 }

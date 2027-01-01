@@ -127,9 +127,10 @@ body.dragging .storeHead .dropHint{opacity:1}
 
 /* 拖拽反馈 */
 body.dragging [data-drop]{transition:.1s}
-body.dragging [data-drop]:not(.dropOk){opacity:.42}
-body.dragging [data-drop].dropOk{outline:1px dashed var(--green);outline-offset:-2px}
+body.dragging [data-drop]:not(.dropOk){opacity:.55}
+body.dragging [data-drop].dropOk{outline:1px dashed #57d9a366;outline-offset:-2px;background:#122a2355}
 [data-drop].dragover{background:#1a392e!important;outline:2px solid var(--green)!important;outline-offset:-2px;opacity:1!important}
+body.dragging .storeHead.dragover{background:#1e4436!important}
 .dragging .tile{opacity:.85}
 
 /* ---- DIM 风格道具弹窗（点击位置 + 侧边动作栏） ---- */
