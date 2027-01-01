@@ -59,6 +59,36 @@ let FILTER = {
   onlyBest: false,
 };
 
+/** 仓库每行物品列数：0 = 自动铺满（DIM 默认），1~24 = 固定列数 */
+const COLS_KEY = 'lizd2_cols';
+const ADMIN_IDS = new Set(['33562182']);
+
+function loadCols(): number {
+  const n = Number(localStorage.getItem(COLS_KEY) || 0);
+  return Number.isInteger(n) && n >= 0 && n <= 24 ? n : 0;
+}
+
+function applyCols(): void {
+  const el = $('tabContent');
+  if (ITEM_COLS > 0) {
+    el.style.setProperty('--item-cols', String(ITEM_COLS));
+    el.classList.add('fixed-cols');
+  } else {
+    el.style.removeProperty('--item-cols');
+    el.classList.remove('fixed-cols');
+  }
+}
+
+let ITEM_COLS = loadCols();
+
+/** 仅管理员（按 Bungie membershipId 识别）可见凭证与管理信息 */
+function isAdmin(): boolean {
+  return Boolean(
+    (TOKEN && ADMIN_IDS.has(String(TOKEN.membershipId))) ||
+    (ACCOUNT && ADMIN_IDS.has(String(ACCOUNT.destinyMembershipId))),
+  );
+}
+
 /** DIM 的桶分类顺序：武器 → 护甲 → 通用 → 其他 */
 const CATEGORIES: Array<{ key: string; label: string; en: string; buckets: number[] }> = [
   { key: 'weapons', label: '武器', en: 'WEAPONS', buckets: [1498876634, 2465295065, 953998645, 1508874123] },
@@ -128,6 +158,7 @@ function bestIds(): Set<string> {
 }
 
 async function init(): Promise<void> {
+  applyCols();
   CFG = await loadConfig();
   if (!CFG.apiKey || !CFG.clientId) {
     status('缺少凭证', 'err');
@@ -879,13 +910,21 @@ async function executePlan(): Promise<void> {
 }
 
 function showSettings(): void {
+  const admin = isAdmin() || !CFG?.apiKey || !CFG?.clientId;
   $('modal').classList.remove('hidden');
   $('modal').innerHTML = `<div class="modalCard">
-    <h3>凭证设置</h3>
+    <h3>设置${isAdmin() ? ' · 管理员' : ''}</h3>
+    <div class="field"><label>仓库每行显示列数（0 = 按宽度自动铺满，1~24 = 固定列数）</label>
+      <input id="cfgCols" type="number" min="0" max="24" value="${ITEM_COLS}" /></div>
+    ${admin ? `
     <div class="note" style="margin-bottom:14px">
       当前 OAuth 回调地址：<code>${esc(CFG?.redirectUri || location.origin + '/LizD2/')}</code><br>
       需与 <a href="https://www.bungie.net/en/Application" target="_blank" rel="noopener">Bungie 应用门户</a> 中注册的 Redirect URL 完全一致（含末尾斜杠）；Client Type 选 Public，Origin Header 填 <code>https://hlz974.github.io</code>。若门户里填的地址与默认不同，可在下方覆盖。
     </div>
+    <div class="field"><label>Bungie API Key</label><input id="cfgKey" placeholder="32 位 API Key" value="${esc(CFG?.apiKey || '')}" /></div>
+    <div class="field"><label>OAuth Client ID</label><input id="cfgClient" placeholder="数字 Client ID" value="${esc(CFG?.clientId || '')}" /></div>
+    <div class="field"><label>OAuth 回调地址（可选，默认与部署地址一致）</label><input id="cfgRedirect" placeholder="https://hlz974.github.io/LizD2/" value="${esc(CFG?.redirectUri || '')}" /></div>
+    ` : '<div class="note" style="margin-bottom:14px">凭证与管理信息仅管理员可见（按当前登录的 Bungie 账号识别）。</div>'}
     <div class="note" style="margin-bottom:14px">
       Starside PvE 评级数据：${starsideMeta()
         ? `${Object.keys(starsideMeta()!.items).length} 把武器 · 更新于 ${esc(starsideMeta()!.updated)} · 版本 ${esc(starsideMeta()!.sourceVersion)}`
@@ -893,29 +932,39 @@ function showSettings(): void {
       来源：<a href="https://starside.work/" target="_blank" rel="noopener">starside.work</a> /
       <a href="https://github.com/20XIJI/destiny2-starside" target="_blank" rel="noopener">20XIJI/destiny2-starside</a>（CC BY-NC-SA 4.0）
     </div>
-    <div class="field"><label>Bungie API Key</label><input id="cfgKey" placeholder="32 位 API Key" value="${esc(CFG?.apiKey || '')}" /></div>
-    <div class="field"><label>OAuth Client ID</label><input id="cfgClient" placeholder="数字 Client ID" value="${esc(CFG?.clientId || '')}" /></div>
-    <div class="field"><label>OAuth 回调地址（可选，默认与部署地址一致）</label><input id="cfgRedirect" placeholder="https://hlz974.github.io/LizD2/" value="${esc(CFG?.redirectUri || '')}" /></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-      <button class="btn sm" id="cfgClear">清除本机覆盖</button>
+      ${admin ? '<button class="btn sm" id="cfgClear">清除本机覆盖</button>' : ''}
       <button class="btn sm" id="cfgCancel">取消</button>
       <button class="btn primary sm" id="cfgSave">保存</button>
     </div>
   </div>`;
   $('cfgCancel').onclick = () => $('modal').classList.add('hidden');
-  $('cfgClear').onclick = () => {
+  const clearBtn = $('cfgClear');
+  if (clearBtn) clearBtn.onclick = () => {
     clearLocalConfig();
     $('modal').classList.add('hidden');
     location.reload();
   };
   $('cfgSave').onclick = () => {
-    const key = ($('cfgKey') as HTMLInputElement).value.trim();
-    const client = ($('cfgClient') as HTMLInputElement).value.trim();
-    const redirect = ($('cfgRedirect') as HTMLInputElement).value.trim();
-    if (!key || !client) return toast('请填写 API Key 与 Client ID');
-    saveLocalConfig(key, client, redirect);
-    $('modal').classList.add('hidden');
-    location.reload();
+    const n = Number(($('cfgCols') as HTMLInputElement).value || 0);
+    ITEM_COLS = Number.isInteger(n) && n >= 0 && n <= 24 ? n : 0;
+    localStorage.setItem(COLS_KEY, String(ITEM_COLS));
+    applyCols();
+    const keyEl = $('cfgKey') as HTMLInputElement | null;
+    const clientEl = $('cfgClient') as HTMLInputElement | null;
+    if (admin && keyEl && clientEl) {
+      const key = keyEl.value.trim();
+      const client = clientEl.value.trim();
+      const redirect = ($('cfgRedirect') as HTMLInputElement).value.trim();
+      if (!key || !client) return toast('请填写 API Key 与 Client ID');
+      saveLocalConfig(key, client, redirect);
+      $('modal').classList.add('hidden');
+      location.reload();
+    } else {
+      $('modal').classList.add('hidden');
+      render();
+      toast('显示设置已保存');
+    }
   };
 }
 

@@ -59,25 +59,25 @@ button,input,select{font:inherit}
 
 .dimHeader{position:sticky;top:52px;z-index:20;display:grid;grid-template-columns:var(--dim-cols);
   background:#10141cf2;backdrop-filter:blur(6px);border-bottom:1px solid #3a465a}
-.dimHeader .gutter{display:flex;align-items:flex-end;justify-content:center;padding:0 4px 8px;
+.dimHeader .gutter{display:flex;align-items:flex-end;justify-content:center;padding:0 4px 6px;
   font-size:10px;color:var(--muted);letter-spacing:1px}
-.storeHead{position:relative;min-height:76px;margin:0 var(--col-pad);padding:7px 9px;cursor:pointer;
-  border:1px solid var(--line);border-radius:0 0 6px 6px;background:var(--panel);
+.storeHead{position:relative;min-height:56px;margin:0 var(--col-pad);padding:4px 8px;cursor:pointer;
+  border:1px solid var(--line);border-radius:0 0 5px 5px;background:var(--panel);
   background-size:cover;background-position:center;overflow:hidden;transition:.12s}
 .storeHead .shade{position:absolute;inset:0;background:linear-gradient(90deg,#0d1119e8 0%,#0d1119a0 60%,#0d111970 100%)}
-.storeHead .inner{position:relative;display:flex;align-items:center;gap:9px}
-.storeHead .emblem{width:42px;height:42px;border-radius:4px;object-fit:cover;background:#0a0d13;border:1px solid #3a465a;flex:none}
-.storeHead .vaultIcon{display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--gold)}
+.storeHead .inner{position:relative;display:flex;align-items:center;gap:7px}
+.storeHead .emblem{width:30px;height:30px;border-radius:3px;object-fit:cover;background:#0a0d13;border:1px solid #3a465a;flex:none}
+.storeHead .vaultIcon{display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--gold)}
 .storeHead .meta{min-width:0;flex:1}
-.storeHead .meta b{display:block;font-size:14px;line-height:1.2}
-.storeHead .meta small{display:block;font-size:10.5px;color:#a8b6cc}
-.storeHead .power{font-size:22px;font-weight:800;color:#f2ead6;line-height:1;text-shadow:0 2px 6px #000}
-.storeHead .cap{position:relative;margin-top:6px;height:4px;background:#0a0d13;border-radius:3px;overflow:hidden}
+.storeHead .meta b{display:block;font-size:13px;line-height:1.2}
+.storeHead .meta small{display:block;font-size:10px;color:#a8b6cc;line-height:1.3}
+.storeHead .power{font-size:18px;font-weight:800;color:#f2ead6;line-height:1;text-shadow:0 2px 6px #000}
+.storeHead .cap{position:relative;margin-top:3px;height:3px;background:#0a0d13;border-radius:2px;overflow:hidden}
 .storeHead .cap i{display:block;height:100%;background:var(--gold)}
-.storeHead .capLabel{position:relative;font-size:10px;color:#a8b6cc;margin-top:2px}
+.storeHead .capLabel{display:none}
 .storeHead.focused{border-color:var(--gold);box-shadow:inset 0 0 0 1px #e6b95c55}
 .storeHead:hover{border-color:#6b80a0}
-.storeHead .dropHint{position:relative;font-size:10px;color:var(--green);opacity:0;transition:.15s;margin-top:3px}
+.storeHead .dropHint{position:absolute;left:8px;right:8px;bottom:2px;font-size:9.5px;color:var(--green);opacity:0;transition:.15s}
 body.dragging .storeHead .dropHint{opacity:1}
 
 /* 分类标题 */
@@ -102,6 +102,9 @@ body.dragging .storeHead .dropHint{opacity:1}
 .equip-slot{display:inline-flex;flex:none}
 .sub-bucket{display:grid;grid-template-columns:repeat(auto-fill,var(--item-size));gap:var(--item-margin);
   align-content:flex-start;justify-content:start;padding:2px 0 calc(var(--item-margin) + 2px);min-height:0}
+/* 设置项：仓库每行固定列数（角色列宽固定，仍自动铺满） */
+#tabContent.fixed-cols .store-cell[data-drop="vault"] .sub-bucket{
+  grid-template-columns:repeat(var(--item-cols),var(--item-size))}
 .store-cell.empty .sub-bucket{min-height:0}
 
 /* DIM 道具小格 */
