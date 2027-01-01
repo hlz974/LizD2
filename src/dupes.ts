@@ -1,4 +1,5 @@
 import { D2Item } from './model';
+import { starsideBonus, starsideMatch } from './starside';
 
 export type TagValue = 'favorite' | 'keep' | 'archive' | 'junk' | 'infuse';
 export type Tags = Record<string, TagValue>;
@@ -68,6 +69,7 @@ export function scoreItem(item: D2Item, tags: Tags): number {
   if (item.crafted) s += 60;
   s += item.power * 2;
   s += Object.values(item.stats).reduce((a, b) => a + b, 0) * 3;
+  s += starsideBonus(item);
   return s;
 }
 
@@ -127,10 +129,12 @@ export function buildLockPlan(groups: DupeGroup[], tags: Tags, opts: DupeOptions
   for (const g of groups) {
     const best = g.best;
     if (best.lockable && !best.locked) {
+      const sm = starsideMatch(best);
+      const rank = sm ? ` · Starside ${sm.grade} 档` : '';
       actions.push({
         item: best,
         state: true,
-        reason: `${g.mode === 'exact' ? '完全重复' : '同名'}组最优件（共 ${g.items.length} 件，保留此件）`,
+        reason: `${g.mode === 'exact' ? '完全重复' : '同名'}组最优件（共 ${g.items.length} 件，保留此件${rank}）`,
         groupSize: g.items.length,
       });
     }

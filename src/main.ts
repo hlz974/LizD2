@@ -27,6 +27,7 @@ import {
 } from './dupes';
 import { loadManifest, Manifest } from './manifest';
 import { D2Item, normalizeProfile } from './model';
+import { loadStarside, starsideMatch, starsideMeta } from './starside';
 
 let CFG: AppConfig;
 let ACCOUNT: DestinyAccount | null = null;
@@ -153,6 +154,8 @@ async function loadAll(force = false): Promise<void> {
     MANIFEST = await loadManifest(CFG.apiKey, (done, total, label) => {
       status(`Manifest ${done}/${total} · ${label}`);
     });
+    status('读取 Starside 评级…');
+    await loadStarside(import.meta.env.BASE_URL || '/LizD2/');
     status('读取库存…');
     const profile = await fetchProfile(ACCOUNT, CFG.apiKey, TOKEN.accessToken);
     ITEMS = normalizeProfile(profile, MANIFEST);
@@ -393,6 +396,17 @@ function renderDetail(): void {
       <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${group.items
         .map((g) => `<button class="btn sm" data-act="item" data-id="${esc(g.id)}">${g.id === group.best.id ? '★ ' : ''}${esc(g.name)} · ${g.power}</button>`)
         .join('')}</div></div>` : ''}
+    ${starsideMatch(it) ? (() => {
+      const sm = starsideMatch(it)!;
+      const names = ['枪管', '弹匣', 'Perk 1', 'Perk 2'];
+      return `<div class="sec"><h4>Starside PvE 评级 · ${esc(sm.rec.tier || '-')} 档</h4>
+        <div class="note">${esc(sm.grade)} 档 · ${esc(sm.label)}（命中 ${sm.hits}/4 列）</div>
+        <div style="margin-top:8px">${sm.rec.slots.slice(0, 4).map((opts, idx) =>
+          `<div class="statLine"><span>${names[idx] || `槽位 ${idx + 1}`}${sm.detail[idx] ? ' ✓' : ''}</span><span>${esc((opts || []).join(' / ') || '不限')}</span></div>`
+        ).join('')}</div>
+        <div class="tiny" style="margin-top:6px">推荐数据来自 <a href="https://starside.work/" target="_blank" rel="noopener">Starside</a>（CC BY-NC-SA 4.0）</div>
+      </div>`;
+    })() : ''}
     <div class="sec"><h4>已选 Perk / 特性</h4>
       ${it.selectedPerks.length ? it.selectedPerks.map((p) => `<div class="perk sel">${esc(p)}</div>`).join('') : '<div class="tiny">无额外 Perk 信息</div>'}
     </div>
@@ -517,6 +531,13 @@ function showSettings(): void {
     <div class="note" style="margin-bottom:14px">
       当前 OAuth 回调地址：<code>${esc(CFG?.redirectUri || location.origin + '/LizD2/')}</code><br>
       需与 Bungie 应用门户中注册的 Redirect URL 完全一致；Client ID 为 Public 类型，无需 client_secret。
+    </div>
+    <div class="note" style="margin-bottom:14px">
+      Starside PvE 评级数据：${starsideMeta()
+        ? `${Object.keys(starsideMeta()!.items).length} 把武器 · 更新于 ${esc(starsideMeta()!.updated)} · 版本 ${esc(starsideMeta()!.sourceVersion)}`
+        : '未加载'}<br>
+      来源：<a href="https://starside.work/" target="_blank" rel="noopener">starside.work</a> /
+      <a href="https://github.com/20XIJI/destiny2-starside" target="_blank" rel="noopener">20XIJI/destiny2-starside</a>（CC BY-NC-SA 4.0）
     </div>
     <div class="field"><label>Bungie API Key</label><input id="cfgKey" placeholder="32 位 API Key" value="${esc(CFG?.apiKey || '')}" /></div>
     <div class="field"><label>OAuth Client ID</label><input id="cfgClient" placeholder="数字 Client ID" value="${esc(CFG?.clientId || '')}" /></div>

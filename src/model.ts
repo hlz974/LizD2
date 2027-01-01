@@ -22,6 +22,7 @@ export interface D2Item {
   className: string;
   stats: Record<number, number>;
   selectedPerks: string[];
+  slotPerks: string[];
   masterwork: boolean;
   crafted: boolean;
   exotic: boolean;
@@ -95,18 +96,28 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
     }
 
     const selectedPerks: string[] = [];
+    const slotPerks: string[] = [];
     let masterwork = false;
     let crafted = false;
     for (let i = 0; i < socketsRaw.length; i++) {
       const s = socketsRaw[i];
-      if (!s?.plugHash || !s.isEnabled) continue;
+      const catHash = socketEntries[i]?.socketCategoryHash;
+      const isPerkCat = manifest.isPerkCategory(catHash);
+      if (!s?.plugHash || !s.isEnabled) {
+        if (isPerkCat) slotPerks.push('');
+        continue;
+      }
       const plugDef = manifest.def(s.plugHash);
       const plugName = manifest.nameOf(plugDef);
-      const catHash = socketEntries[i]?.socketCategoryHash;
-      if (manifest.isPerkCategory(catHash) && s.isVisible) {
+      if (isPerkCat && s.isVisible) {
         if (/masterwork|精铸/i.test(plugName)) masterwork = true;
         else if (/^enhanced |强化/i.test(plugName)) crafted = true;
-        else if (plugName && !/default|empty|none/i.test(plugName)) selectedPerks.push(plugName);
+        else if (plugName && !/default|empty|none/i.test(plugName)) {
+          selectedPerks.push(plugName);
+          slotPerks.push(plugName);
+        } else {
+          slotPerks.push('');
+        }
       } else if (/masterwork|精铸/i.test(plugName) && /masterwork/i.test(manifest.nameOf(manifest.tables.DestinySocketCategoryDefinition?.[String(catHash)]))) {
         masterwork = true;
       }
@@ -143,6 +154,7 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
       className: manifest.className(typeof def?.classType === 'number' ? def.classType : 3),
       stats,
       selectedPerks: [...new Set(selectedPerks)].sort(),
+      slotPerks,
       masterwork,
       crafted,
       exotic: /exotic|异域/i.test(rarityName) || rarity === 5,
