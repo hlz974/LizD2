@@ -44,11 +44,8 @@ let GROUPS: DupeGroup[] = [];
 let PLAN: LockAction[] = [];
 let PLAN_SELECTED = new Set<string>();
 let TAB: 'vault' | 'dupes' | 'plan' = 'vault';
-let VIEW: 'dim' | 'flat' = 'dim';
-let PAGE = 1;
 let COLLAPSED = new Set<string>();
-let COLLAPSED_BUCKETS = new Set<string>();
-let EXPANDED_BUCKETS = new Set<string>();
+let COLLAPSED_CATS = new Set<string>();
 let DETAIL_ID: string | null = null;
 let DETAIL_POS = { x: 0, y: 0 };
 let DRAG_ID: string | null = null;
@@ -60,25 +57,16 @@ let FILTER = {
   onlyDupe: false,
   onlyUnlocked: false,
   onlyBest: false,
-  sort: 'power',
-  armorClass: 'all',
 };
 
-/** 武器 + 护甲 + 幽灵的核心装备槽（与 DIM 一致） */
-const CORE_SLOTS = [
-  1498876634, 2465295065, 953998645,
-  3448274439, 3551918588, 14239492, 20886954, 1585787867,
-  402891803,
+/** DIM 的桶分类顺序：武器 → 护甲 → 通用 → 其他 */
+const CATEGORIES: Array<{ key: string; label: string; en: string; buckets: number[] }> = [
+  { key: 'weapons', label: '武器', en: 'WEAPONS', buckets: [1498876634, 2465295065, 953998645, 1508874123] },
+  { key: 'armor', label: '护甲', en: 'ARMOR', buckets: [3448274439, 3551918588, 14239492, 20886954, 1585787867] },
+  { key: 'general', label: '通用', en: 'GENERAL', buckets: [402891803, 427433529, 284967655, 1109561873, 2197472680, 375726501, 3285420914] },
+  { key: 'other', label: '其他', en: 'OTHER', buckets: [] },
 ];
-const SLOT_LABELS: Record<number, string> = {
-  1498876634: '动能', 2465295065: '能量', 953998645: '威能',
-  3448274439: '头盔', 3551918588: '臂铠', 14239492: '胸甲',
-  20886954: '腿甲', 1585787867: '职业', 402891803: '幽灵',
-};
-const BUCKET_ORDER = [
-  ...CORE_SLOTS,
-  427433529, 284967655, 1109561873, 2197472680, 375726501,
-];
+const BUCKET_ORDER = CATEGORIES.flatMap((c) => c.buckets);
 
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: unknown) =>
@@ -109,19 +97,11 @@ function charLabel(id: string): string {
   return id === 'vault' ? '仓库' : charById(id)?.name || '角色';
 }
 
-function columns(): Array<{ key: string; label: string; sub: string; char?: CharacterInfo }> {
+function stores(): Array<{ key: string; label: string; char?: CharacterInfo }> {
   return [
-    { key: 'vault', label: '仓库', sub: 'VAULT' },
-    ...CHARACTERS.map((c) => ({ key: c.id, label: c.className, sub: c.className.toUpperCase(), char: c })),
+    ...CHARACTERS.map((c) => ({ key: c.id, label: c.className, char: c })),
+    { key: 'vault', label: '仓库' },
   ];
-}
-
-function columnOf(it: D2Item): string {
-  return it.ownerId === 'vault' ? 'vault' : it.ownerId;
-}
-
-function bucketKey(it: D2Item): string {
-  return it.bucketHash ? String(it.bucketHash) : it.category;
 }
 
 function bucketSort(a: string, b: string): number {
@@ -180,7 +160,18 @@ async function init(): Promise<void> {
     toast('已退出登录并清除本机令牌');
   };
   $('btnSettings').onclick = showSettings;
-  $('sidebar').addEventListener('click', onSidebarClick);
+
+  const search = $('search') as HTMLInputElement;
+  search.oninput = () => {
+    FILTER.q = search.value;
+    render();
+  };
+  $('chkDupe').onchange = (e) => { FILTER.onlyDupe = (e.target as HTMLInputElement).checked; render(); };
+  $('chkBest').onchange = (e) => { FILTER.onlyBest = (e.target as HTMLInputElement).checked; render(); };
+  $('chkUnlocked').onchange = (e) => { FILTER.onlyUnlocked = (e.target as HTMLInputElement).checked; render(); };
+  $('selKind').onchange = (e) => { FILTER.kind = (e.target as HTMLSelectElement).value; render(); };
+  document.querySelector('.dimNav')!.addEventListener('click', onNavClick);
+  $('dimHeader').addEventListener('click', onHeaderClick);
   $('tabContent').addEventListener('click', onTabClick);
   $('tabContent').addEventListener('change', onTabChange);
   $('detail').addEventListener('click', onDetailClick);
@@ -232,7 +223,13 @@ async function loadAll(force = false): Promise<void> {
     $('btnLogin').classList.add('hidden');
     $('btnRefresh').classList.remove('hidden');
     $('btnLogout').classList.remove('hidden');
+    const vaultCount = ITEMS.filter((i) => i.ownerId === 'vault').length;
     status(`${ACCOUNT.displayName} · ${ITEMS.length} 件`, 'ok');
+    $('dimHeader').style.setProperty('--dim-cols',
+      `74px repeat(${CHARACTERS.length}, calc(var(--char-col) + var(--col-pad) * 2)) minmax(260px, 1fr)`);
+    $('tabContent').style.setProperty('--dim-cols',
+      `74px repeat(${CHARACTERS.length}, calc(var(--char-col) + var(--col-pad) * 2)) minmax(260px, 1fr)`);
+    $('dimHeader').title = `仓库占用 ${vaultCount} / 1300`;
     render();
     if (force) toast('库存已刷新');
   } catch (e: any) {
@@ -244,271 +241,194 @@ async function loadAll(force = false): Promise<void> {
 
 function render(): void {
   if (!MANIFEST) return;
-  const vault = ITEMS.filter((i) => i.ownerId === 'vault').length;
   const dupes = dupeIds();
   const best = bestIds();
-  const redundant = GROUPS.reduce((sum, g) => sum + g.items.length - 1, 0);
-  $('stats').innerHTML = [
-    ['总道具', ITEMS.length],
-    ['仓库 / 角色', `${vault} / ${ITEMS.length - vault}`],
-    ['重复组', GROUPS.length],
-    ['可释放格数', redundant],
-    ['拟锁定最优件', PLAN.filter((a) => a.state).length],
-  ]
-    .map(([label, val]) => `<div class="stat"><b>${esc(val)}</b><small>${esc(label)}</small></div>`)
-    .join('');
+  $('navDupes').textContent = GROUPS.length ? `(${GROUPS.length})` : '';
+  $('navPlan').textContent = PLAN.filter((a) => a.state).length ? `(${PLAN.filter((a) => a.state).length})` : '';
+  document.querySelectorAll<HTMLElement>('.navBtn').forEach((b) =>
+    b.classList.toggle('active', b.dataset.nav === TAB));
+  ($('chkDupe') as HTMLInputElement).checked = FILTER.onlyDupe;
+  ($('chkBest') as HTMLInputElement).checked = FILTER.onlyBest;
+  ($('chkUnlocked') as HTMLInputElement).checked = FILTER.onlyUnlocked;
+  ($('selKind') as HTMLSelectElement).value = FILTER.kind;
 
-  renderSidebar(dupes, best);
-  if (TAB === 'vault') renderVault(dupes, best);
+  renderHeader(dupes, best);
+  if (TAB === 'vault') renderInventory(dupes, best);
   else if (TAB === 'dupes') renderDupes();
   else renderPlan();
   renderDetail();
   refreshDropHints();
 }
 
-function renderSidebar(dupes: Set<string>, best: Set<string>): void {
+function renderHeader(dupes: Set<string>, best: Set<string>): void {
   const vaultItems = ITEMS.filter((i) => i.ownerId === 'vault');
-  const charCard = (c: CharacterInfo) => {
-    const items = ITEMS.filter((i) => i.ownerId === c.id);
-    const equipped = items.filter((i) => i.equipped);
-    const avgPower = equipped.length
-      ? Math.round(equipped.reduce((s, i) => s + i.power, 0) / equipped.length)
-      : c.power;
-    const dupeCount = items.filter((i) => dupes.has(i.id)).length;
-    return `<div class="storeCard ${FILTER.owner === c.id ? 'active' : ''}" data-drop="char" data-char="${esc(c.id)}" data-act="side-focus" data-col="${esc(c.id)}">
-      ${c.background ? `<div class="bg" style="background-image:url('${esc(c.background)}')"></div>` : ''}
-      <div class="inner">
-        ${c.emblem ? `<img class="emblem" src="${esc(c.emblem)}" alt="" />` : '<div class="emblem vaultIcon">🛡</div>'}
-        <div class="meta"><b>${esc(c.className)}</b><small>Lv.${c.level} · ${items.length} 件${dupeCount ? ` · ${dupeCount} 重复` : ''}</small></div>
-        <div class="power">${avgPower || ''}</div>
-      </div>
-      <div class="dropHint">＋ 拖入以转移到 ${esc(c.className)}</div>
-    </div>`;
-  };
-  $('sidebar').innerHTML = `
-    <div class="sideTitle"><b>角色 / 仓库</b><span>${CHARACTERS.length} 角色</span></div>
-    <div class="storeCard ${FILTER.owner === 'vault' ? 'active' : ''}" data-drop="vault" data-act="side-focus" data-col="vault">
-      <div class="inner">
-        <div class="emblem vaultIcon">◆</div>
-        <div class="meta"><b>仓库</b><small>${vaultItems.length} 件 · ${vaultItems.filter((i) => dupes.has(i.id)).length} 重复</small></div>
-        <div class="power">${ITEMS.filter((i) => i.ownerId === 'vault').filter((i) => best.has(i.id)).length ? '★' : ''}</div>
-      </div>
-      <div class="dropHint">＋ 拖入以存入仓库</div>
-    </div>
-    ${CHARACTERS.map(charCard).join('')}
-    <div class="sideDivider"></div>
-    <div class="sideTitle"><b>快捷筛选</b></div>
-    <div class="sideBtns">
-      <button class="sideBtn ${FILTER.onlyDupe ? 'on' : ''}" data-act="side-toggle" data-f="onlyDupe"><span>只看重复装备</span><span class="num">${dupes.size}</span></button>
-      <button class="sideBtn ${FILTER.onlyBest ? 'on' : ''}" data-act="side-toggle" data-f="onlyBest"><span>只看最优装备</span><span class="num">${best.size}</span></button>
-      <button class="sideBtn ${FILTER.onlyUnlocked ? 'on' : ''}" data-act="side-toggle" data-f="onlyUnlocked"><span>只看未锁定</span><span class="num">${ITEMS.filter((i) => !i.locked).length}</span></button>
-      <button class="sideBtn ${FILTER.kind === 'weapon' ? 'on' : ''}" data-act="side-kind" data-k="weapon"><span>武器</span><span class="num">${ITEMS.filter((i) => i.kind === 'weapon').length}</span></button>
-      <button class="sideBtn ${FILTER.kind === 'armor' ? 'on' : ''}" data-act="side-kind" data-k="armor"><span>护甲</span><span class="num">${ITEMS.filter((i) => i.kind === 'armor').length}</span></button>
-      <button class="sideBtn ${FILTER.kind === 'other' ? 'on' : ''}" data-act="side-kind" data-k="other"><span>其他</span><span class="num">${ITEMS.filter((i) => i.kind === 'other').length}</span></button>
-    </div>
-    <div class="sideDivider"></div>
-    <div class="sideTitle"><b>功能</b></div>
-    <div class="sideBtns">
-      <button class="sideBtn ${TAB === 'vault' ? 'active' : ''}" data-act="side-tab" data-tab="vault"><span>仓库 / 装备</span><span class="num">${ITEMS.length}</span></button>
-      <button class="sideBtn ${TAB === 'dupes' ? 'active' : ''}" data-act="side-tab" data-tab="dupes"><span>重复分组</span><span class="num">${GROUPS.length}</span></button>
-      <button class="sideBtn ${TAB === 'plan' ? 'active' : ''}" data-act="side-tab" data-tab="plan"><span>锁定预演</span><span class="num">${PLAN.filter((a) => a.state).length}</span></button>
-      <button class="sideBtn" data-act="side-refresh"><span>刷新库存</span><span class="num">↻</span></button>
-    </div>
-    <div class="sideFoot">拖拽道具到角色卡片可转移；拖到「已装备」槽位可直接装备。只能锁定/转移，绝不分解道具。</div>`;
+  const vaultDupes = vaultItems.filter((i) => dupes.has(i.id)).length;
+  const vaultBest = vaultItems.filter((i) => best.has(i.id)).length;
+  const pct = Math.min(100, Math.round((vaultItems.length / 1300) * 100));
+
+  const headHtml = stores()
+    .map((s) => {
+      if (s.key === 'vault') {
+        return `<div class="storeHead ${FILTER.owner === 'vault' ? 'focused' : ''}" data-drop="vault"
+          data-act="head-focus" data-col="vault" title="仓库 ${vaultItems.length} / 1300 格">
+          <div class="shade"></div>
+          <div class="inner">
+            <div class="emblem vaultIcon">◆</div>
+            <div class="meta"><b>仓库</b><small>${vaultItems.length} 件${vaultDupes ? ` · ${vaultDupes} 重复` : ''}${vaultBest ? ` · ${vaultBest} 最优` : ''}</small></div>
+            <div class="power">${vaultItems.length}</div>
+          </div>
+          <div class="cap"><i style="width:${pct}%"></i></div>
+          <div class="capLabel">容量 ${vaultItems.length} / 1300</div>
+          <div class="dropHint">＋ 拖入以存入仓库</div>
+        </div>`;
+      }
+      const c = s.char!;
+      const items = ITEMS.filter((i) => i.ownerId === c.id);
+      const eq = items.filter((i) => i.equipped);
+      const power = eq.length ? Math.round(eq.reduce((a, i) => a + i.power, 0) / eq.length) : c.power;
+      const nDupe = items.filter((i) => dupes.has(i.id)).length;
+      return `<div class="storeHead ${FILTER.owner === c.id ? 'focused' : ''}" data-drop="char" data-char="${esc(c.id)}"
+        data-act="head-focus" data-col="${esc(c.id)}" title="${esc(c.name)} · Lv.${c.level}">
+        ${c.background ? `<div class="shade" style="background-image:url('${esc(c.background)}');background-size:cover;background-position:center;opacity:.65"></div>` : '<div class="shade"></div>'}
+        <div class="inner">
+          ${c.emblem ? `<img class="emblem" src="${esc(c.emblem)}" alt="" />` : '<div class="emblem vaultIcon">◆</div>'}
+          <div class="meta"><b>${esc(c.className)}</b><small>Lv.${c.level} · ${items.length} 件${nDupe ? ` · ${nDupe} 重复` : ''}</small></div>
+          <div class="power">${power || ''}</div>
+        </div>
+        <div class="dropHint">＋ 拖入以转移到 ${esc(c.className)}</div>
+      </div>`;
+    })
+    .join('');
+  $('dimHeader').innerHTML = `<div class="gutter">部位</div>${headHtml}`;
 }
 
-function itemTile(i: D2Item, dupes: Set<string>, best: Set<string>, compact = false): string {
-  const isDupe = dupes.has(i.id);
-  const isBest = best.has(i.id);
-  const cls = [
-    compact ? 'tile' : 'item',
-    `rarity-${Math.min(i.rarity, 7)}`,
-    isDupe ? 'dupe' : '',
-    isBest ? 'best' : '',
-  ].join(' ');
-  const title = `${i.name}\n${i.power ? `装等 ${i.power} · ` : ''}${i.category} · ${i.owner}${i.locked ? ' · 已锁定' : ''}\n拖拽到角色或装备槽`;
-  return `<div class="${cls}" data-act="item" data-id="${esc(i.id)}" data-drag-id="${esc(i.id)}" draggable="true" title="${esc(title)}">
-    <img class="icon" src="${esc(i.icon)}" loading="lazy" alt="" draggable="false" />
-    ${i.locked ? '<span class="badge locked">🔒</span>' : ''}
-    ${isBest ? '<span class="badge best">最优</span>' : isDupe ? '<span class="badge dupe">重复</span>' : ''}
-    ${compact
-      ? `<div class="tpower">${i.power || ''}</div>`
-      : `<div class="name" title="${esc(i.name)}">${esc(i.name)}</div>
-         <div class="power">${i.power || ''}</div>
-         <div class="loc">${esc(i.owner)} · ${esc(i.category)}</div>`}
-  </div>`;
+/** DIM 风格搜索语法：is:dupe / is:best / is:locked / is:unlocked / is:equipped / tag:favorite / not:xxx */
+function parseQuery(raw: string): { text: string; flags: Set<string>; tags: Set<string>; not: Set<string> } {
+  const flags = new Set<string>();
+  const tags = new Set<string>();
+  const not = new Set<string>();
+  const words: string[] = [];
+  for (const tok of raw.trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+    if (tok.startsWith('is:')) flags.add(tok.slice(3));
+    else if (tok.startsWith('tag:')) tags.add(tok.slice(4));
+    else if (tok.startsWith('not:')) not.add(tok.slice(4));
+    else words.push(tok);
+  }
+  return { text: words.join(' '), flags, tags, not };
 }
 
 function filterItems(dupes: Set<string>, best: Set<string>): D2Item[] {
-  const q = FILTER.q.trim().toLowerCase();
-  const filtered = ITEMS.filter((i) => {
-    if (FILTER.owner !== 'all' && columnOf(i) !== FILTER.owner) return false;
+  const pq = parseQuery(FILTER.q);
+  const result = ITEMS.filter((i) => {
+    if (FILTER.owner !== 'all' && FILTER.owner !== 'vault' && i.ownerId !== FILTER.owner && i.ownerId !== 'vault') return false;
+    if (FILTER.owner === 'vault' && i.ownerId !== 'vault') return false;
     if (FILTER.kind !== 'all' && i.kind !== FILTER.kind) return false;
-    if (FILTER.armorClass !== 'all' && i.kind === 'armor' && String(i.classType) !== FILTER.armorClass) return false;
-    if (FILTER.onlyDupe && !dupes.has(i.id)) return false;
-    if (FILTER.onlyBest && !best.has(i.id)) return false;
-    if (FILTER.onlyUnlocked && i.locked) return false;
-    if (q && !`${i.name} ${i.category} ${i.selectedPerks.join(' ')} ${TAGS[i.id] || ''}`.toLowerCase().includes(q)) {
-      return false;
+    if (FILTER.onlyDupe || pq.flags.has('dupe')) {
+      if (!dupes.has(i.id)) return false;
+    }
+    if (FILTER.onlyBest || pq.flags.has('best')) {
+      if (!best.has(i.id)) return false;
+    }
+    if (FILTER.onlyUnlocked || pq.flags.has('unlocked') || pq.not.has('locked')) {
+      if (i.locked) return false;
+    }
+    if (pq.flags.has('locked') && !i.locked) return false;
+    if (pq.flags.has('equipped') && !i.equipped) return false;
+    const tag = (TAGS[i.id] || '').toLowerCase();
+    if (pq.tags.size && !pq.tags.has(tag)) return false;
+    if (pq.not.has('dupe') && dupes.has(i.id)) return false;
+    if (pq.not.has('equipped') && i.equipped) return false;
+    if (pq.text) {
+      const hay = `${i.name} ${i.category} ${i.selectedPerks.join(' ')} ${tag} ${i.owner}`.toLowerCase();
+      if (!pq.text.split(/\s+/).every((w) => hay.includes(w))) return false;
     }
     return true;
   });
-  filtered.sort((a, b) => {
-    if (FILTER.sort === 'name') return a.name.localeCompare(b.name);
-    if (FILTER.sort === 'dupe') return Number(dupes.has(b.id)) - Number(dupes.has(a.id)) || b.power - a.power;
-    return b.power - a.power;
-  });
-  return filtered;
+  result.sort((a, b) => b.power - a.power || a.name.localeCompare(b.name));
+  return result;
 }
 
-function toolbarHtml(count: number, withOwner = false): string {
-  return `<div class="toolbar">
-    <div class="viewSwitch">
-      <button class="btn sm ${VIEW === 'dim' ? 'primary' : ''}" data-act="view-dim">角色 / 部位</button>
-      <button class="btn sm ${VIEW === 'flat' ? 'primary' : ''}" data-act="view-flat">平铺网格</button>
-    </div>
-    ${withOwner ? `<select data-f="owner"><option value="all">全部位置</option>${columns()
-      .map((c) => `<option value="${esc(c.key)}" ${FILTER.owner === c.key ? 'selected' : ''}>${esc(c.label)}</option>`)
-      .join('')}</select>` : ''}
-    <select data-f="kind">
-      <option value="all" ${FILTER.kind === 'all' ? 'selected' : ''}>全部类型</option>
-      <option value="weapon" ${FILTER.kind === 'weapon' ? 'selected' : ''}>武器</option>
-      <option value="armor" ${FILTER.kind === 'armor' ? 'selected' : ''}>护甲</option>
-      <option value="other" ${FILTER.kind === 'other' ? 'selected' : ''}>其他</option>
-    </select>
-    <select data-f="armorClass">
-      <option value="all" ${FILTER.armorClass === 'all' ? 'selected' : ''}>全部职业护甲</option>
-      <option value="0" ${FILTER.armorClass === '0' ? 'selected' : ''}>泰坦护甲</option>
-      <option value="1" ${FILTER.armorClass === '1' ? 'selected' : ''}>猎人护甲</option>
-      <option value="2" ${FILTER.armorClass === '2' ? 'selected' : ''}>术士护甲</option>
-      <option value="3" ${FILTER.armorClass === '3' ? 'selected' : ''}>通用护甲</option>
-    </select>
-    <input type="search" data-f="q" placeholder="搜索名称 / Perk / 标签" value="${esc(FILTER.q)}" />
-    <select data-f="sort">
-      <option value="power" ${FILTER.sort === 'power' ? 'selected' : ''}>按装等</option>
-      <option value="name" ${FILTER.sort === 'name' ? 'selected' : ''}>按名称</option>
-      <option value="dupe" ${FILTER.sort === 'dupe' ? 'selected' : ''}>重复优先</option>
-    </select>
-    <label class="check"><input type="checkbox" data-f="onlyDupe" ${FILTER.onlyDupe ? 'checked' : ''} />只看重复</label>
-    <label class="check"><input type="checkbox" data-f="onlyUnlocked" ${FILTER.onlyUnlocked ? 'checked' : ''} />只看未锁</label>
-    <span class="tiny">${count} 件</span>
+function tile(i: D2Item, dupes: Set<string>, best: Set<string>, equipped = false): string {
+  const isDupe = dupes.has(i.id);
+  const isBest = best.has(i.id);
+  const cls = ['tile', `rarity-${Math.min(i.rarity, 7)}`, isDupe ? 'dupe' : '', isBest ? 'best' : '',
+    equipped ? 'equipped' : '', DETAIL_ID === i.id ? 'selected' : ''].join(' ');
+  const tip = `${i.name}\n${i.power ? `装等 ${i.power} · ` : ''}${i.rarityName} · ${i.category} · ${i.owner}${i.locked ? ' · 🔒' : ''}\n${i.selectedPerks.slice(0, 4).join(' | ')}`;
+  return `<div class="${cls}" data-act="item" data-id="${esc(i.id)}" data-drag-id="${esc(i.id)}"
+    draggable="true" title="${esc(tip)}">
+    <img class="icon" src="${esc(i.icon)}" loading="lazy" alt="" draggable="false" />
+    ${i.locked ? '<span class="lockDot">🔒</span>' : ''}
+    ${isBest || isDupe ? '<span class="mark"></span>' : ''}
+    ${i.power ? `<span class="tpower">${i.power}</span>` : ''}
   </div>`;
 }
 
-function renderVault(dupes: Set<string>, best: Set<string>): void {
-  if (VIEW === 'dim') renderDimVault(dupes, best);
-  else renderFlatVault(dupes, best);
-}
-
-function renderDimVault(dupes: Set<string>, best: Set<string>): void {
+function renderInventory(dupes: Set<string>, best: Set<string>): void {
   const filtered = filterItems(dupes, best);
-  const cols = columns();
-  const colHtml = cols
-    .map((col) => {
-      const colItems = filtered.filter((i) => columnOf(i) === col.key);
-      const colDupes = colItems.filter((i) => dupes.has(i.id)).length;
-      const colCollapsed = COLLAPSED.has('col:' + col.key);
-      const dropType = col.key === 'vault' ? 'vault' : 'char';
-
-      // 角色专属「已装备」槽位条
-      const equipStrip = col.char
-        ? `<div class="equipHead"><span>已装备 · 拖到槽位直接装备</span><span>${colItems.filter((i) => i.equipped).length} 件</span></div>
-           <div class="equipStrip">${CORE_SLOTS.map((slot) => {
-             const eq = ITEMS.find((i) => i.ownerId === col.key && i.equipped && i.bucketHash === slot);
-             const label = SLOT_LABELS[slot] || '';
-             return `<div class="equipSlot ${eq ? 'filled rarity-' + Math.min(eq.rarity, 7) : 'emptyLabel'}"
-               data-drop="equip" data-char="${esc(col.key)}" data-bucket="${slot}"
-               ${eq ? `data-act="item" data-id="${esc(eq.id)}" data-drag-id="${esc(eq.id)}" draggable="true"` : ''}
-               title="${eq ? esc(`${label}：${eq.name}（${eq.power}）\n拖出可转移，拖入可替换装备`) : esc(`${label}空槽 · 拖入装备`)}">
-               ${eq ? `<img src="${esc(eq.icon)}" loading="lazy" alt="" draggable="false" /><span class="slotLabel">${esc(label)}</span>`
-                    : `<span class="emptyLabel">${esc(label)}</span>`}
-             </div>`;
-           }).join('')}</div>`
-        : '';
-
-      const buckets = new Map<string, D2Item[]>();
-      for (const it of colItems) {
-        const k = bucketKey(it);
-        if (!buckets.has(k)) buckets.set(k, []);
-        buckets.get(k)!.push(it);
-      }
-      const sortedKeys = [...buckets.keys()].sort(bucketSort);
-      const body = sortedKeys
-        .map((k) => {
-          const arr = buckets.get(k)!;
-          const label = arr[0]?.category || k;
-          const bk = `${col.key}|${k}`;
-          const bCollapsed = COLLAPSED_BUCKETS.has(bk);
-          const bExpanded = EXPANDED_BUCKETS.has(bk);
-          const LIMIT = 24;
-          const shown = bExpanded ? arr : arr.slice(0, LIMIT);
-          const dupeCount = arr.filter((i) => dupes.has(i.id)).length;
-          return `<div class="dimBucket" data-drop="${dropType}-bucket" data-char="${esc(col.key)}" data-bucket="${esc(k)}">
-            <div class="dimBucketHead" data-act="dim-bucket" data-col="${esc(col.key)}" data-bucket="${esc(k)}">
-              <b>${esc(label)}</b>
-              <span>${arr.length} 件${dupeCount ? ` · <em class="dupeNum">${dupeCount} 重复</em>` : ''}</span>
-              <span class="toggle">${bCollapsed ? '▸' : '▾'}</span>
-            </div>
-            ${bCollapsed ? '' : `<div class="grid tileGrid">${shown.map((i) => itemTile(i, dupes, best, true)).join('')}</div>
-              ${arr.length > LIMIT ? `<button class="btn sm ghost dimMore" data-act="dim-more" data-col="${esc(col.key)}" data-bucket="${esc(k)}">${bExpanded ? '收起' : `显示全部 ${arr.length} 件`}</button>` : ''}`}
-          </div>`;
-        })
-        .join('');
-
-      return `<section class="dimCol ${FILTER.owner === col.key ? 'focused' : ''}" data-drop="${dropType}" data-char="${esc(col.key)}">
-        <div class="dimColHead">
-          <div class="dimColName" data-act="dim-focus" data-col="${esc(col.key)}" title="点击只看这一列"><b>${esc(col.label)}</b><small>${esc(col.sub)}</small></div>
-          <div class="dimColMeta"><span>${colItems.length} 件</span>${colDupes ? `<span class="dupeNum">${colDupes} 重复</span>` : ''}<span class="toggle" data-act="dim-col-toggle" data-col="${esc(col.key)}">${colCollapsed ? '▸' : '▾'}</span></div>
-        </div>
-        ${colCollapsed ? '' : equipStrip + body || '<div class="tiny" style="padding:12px">无匹配道具</div>'}
-      </section>`;
-    })
-    .join('');
-
-  $('tabContent').innerHTML = toolbarHtml(filtered.length) + `<div class="dimLayout">${colHtml}</div>`;
-  bindSearch();
-}
-
-function renderFlatVault(dupes: Set<string>, best: Set<string>): void {
-  const filtered = filterItems(dupes, best);
-  const perPage = 120;
-  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
-  const pageItems = filtered.slice((PAGE - 1) * perPage, PAGE * perPage);
-  $('tabContent').innerHTML = toolbarHtml(filtered.length, true) +
-    `<div class="grid">${pageItems.map((i) => itemTile(i, dupes, best, false)).join('')}</div>
-    <div class="pager">
-      <button class="btn sm" data-act="prev" ${PAGE <= 1 ? 'disabled' : ''}>上一页</button>
-      <span>第 ${PAGE} / ${totalPages} 页</span>
-      <button class="btn sm" data-act="next" ${PAGE >= totalPages ? 'disabled' : ''}>下一页</button>
-    </div>`;
-  bindSearch();
-}
-
-function bindSearch(): void {
-  const qInput = $('tabContent').querySelector('input[data-f="q"]') as HTMLInputElement | null;
-  if (qInput) {
-    qInput.oninput = () => {
-      FILTER.q = qInput.value;
-      PAGE = 1;
-      const pos = qInput.selectionStart;
-      renderVault(dupeIds(), bestIds());
-      const again = $('tabContent').querySelector('input[data-f="q"]') as HTMLInputElement | null;
-      if (again) {
-        again.focus();
-        again.setSelectionRange(pos, pos);
-      }
-    };
+  $('searchCount').textContent = `${filtered.length} / ${ITEMS.length} 件`;
+  const storeList = stores();
+  const byStoreBucket = new Map<string, D2Item[]>();
+  for (const it of filtered) {
+    const k = `${it.ownerId}|${it.bucketHash || it.category}`;
+    if (!byStoreBucket.has(k)) byStoreBucket.set(k, []);
+    byStoreBucket.get(k)!.push(it);
   }
+  const allBuckets = [...new Set(filtered.map((i) => (i.bucketHash ? String(i.bucketHash) : i.category)))].sort(bucketSort);
+
+  const html = CATEGORIES.map((cat) => {
+    const catBuckets = allBuckets.filter((b) =>
+      cat.key === 'other'
+        ? !CATEGORIES.slice(0, 3).some((c) => c.buckets.includes(Number(b)))
+        : cat.buckets.includes(Number(b)),
+    );
+    if (!catBuckets.length) return '';
+    const catCollapsed = COLLAPSED_CATS.has(cat.key);
+    const rows = catCollapsed ? '' : catBuckets.map((bk) => {
+      const rowCollapsed = COLLAPSED.has(bk);
+      const label = filtered.find((i) => (i.bucketHash ? String(i.bucketHash) : i.category) === bk)?.category || bk;
+      const cellHtml = storeList.map((s) => {
+        const arr = byStoreBucket.get(`${s.key}|${bk}`) || [];
+        const isVault = s.key === 'vault';
+        const equipped = !isVault ? arr.find((i) => i.equipped) : undefined;
+        const bag = arr.filter((i) => !i.equipped);
+        const dropAttr = isVault ? 'data-drop="vault"' : `data-drop="char" data-char="${esc(s.key)}"`;
+        const equipHtml = !isVault
+          ? `<div class="equipped-item" data-drop="equip" data-char="${esc(s.key)}" data-bucket="${esc(bk)}"
+               title="${equipped ? esc(`${equipped.name}（${equipped.power}）· 拖出可转移，拖入可替换`) : '拖入以装备'}">
+               ${equipped ? tile(equipped, dupes, best, true) : ''}
+             </div>`
+          : '';
+        return `<div class="store-cell ${arr.length ? '' : 'empty'}" ${dropAttr} data-char="${esc(s.key)}">
+          ${equipHtml}
+          ${rowCollapsed ? '' : `<div class="sub-bucket">${bag.map((i) => tile(i, dupes, best)).join('')}</div>`}
+        </div>`;
+      }).join('');
+      return `<div class="store-row" data-row-bucket="${esc(bk)}">
+        <div class="bucketLabel" data-act="toggle-bucket" data-bucket="${esc(bk)}" title="点击折叠/展开该部位">
+          <b>${esc(label)}</b><small>${rowCollapsed ? '▸' : '▾'}</small>
+        </div>
+        ${cellHtml}
+      </div>`;
+    }).join('');
+    return `<div class="catBar" data-act="toggle-cat" data-cat="${esc(cat.key)}">
+      <b>${esc(cat.label)}</b><small>${esc(cat.en)}</small>
+      <span class="tiny">${catBuckets.length} 个部位</span>
+      <span class="toggle">${catCollapsed ? '▸' : '▾'}</span>
+    </div>${rows}`;
+  }).join('');
+
+  $('tabContent').innerHTML = html || '<div class="note" style="margin:16px">没有匹配的道具，试试清空搜索或关闭筛选。</div>';
 }
 
 function renderDupes(): void {
+  $('searchCount').textContent = `${GROUPS.length} 组重复`;
   $('tabContent').innerHTML = `
     <div class="toolbar">
       <label class="check"><input type="checkbox" data-o="exact" ${OPTS.mode === 'exact' ? 'checked' : ''} />完全重复模式（含 Perk / 属性）</label>
       <label class="check"><input type="checkbox" data-o="ownerScope" ${OPTS.ownerScope === 'same' ? 'checked' : ''} />仅同位置内比对</label>
       <span class="tiny">${OPTS.mode === 'exact' ? '关闭后改为「同名提示」，同名称即归为一组' : '当前为同名提示，可能包含不同 Roll'}</span>
     </div>
-    <div class="warnBox" style="margin-bottom:14px">
+    <div class="warnBox">
       判定口径移植自 DIM <code>dupes.ts</code>：武器按「名称（Adept 归一）+ 职业 + 稀有度 + 容器 + 已选 Perk」；
       护甲按「名称 + 职业 + 部位 + 基础属性签名」。每组绿色边框为推荐保留的最优件。
     </div>
@@ -537,6 +457,7 @@ function renderPlan(): void {
   const locks = PLAN.filter((a) => a.state);
   const unlocks = PLAN.filter((a) => !a.state);
   const selected = locks.filter((a) => PLAN_SELECTED.has(actionKey(a))).length;
+  $('searchCount').textContent = `${selected} 项待执行`;
   $('tabContent').innerHTML = `
     <div class="planBox">
       <h3>最优装备自动锁定 · 预演清单</h3>
@@ -549,7 +470,7 @@ function renderPlan(): void {
         <span class="tiny">已勾选 ${selected} / ${locks.length} 件待锁定</span>
       </div>
     </div>
-    <div class="warnBox" style="margin-bottom:14px">
+    <div class="warnBox">
       执行前会逐件调用 Bungie <code>SetLockState</code> 并回读校验。受保护装备（已装备、在配装中、异域、精铸、全彩、带标签）不会被解锁。
     </div>
     ${locks.length
@@ -578,15 +499,16 @@ function renderPlan(): void {
 
 function openDetail(id: string, ev?: MouseEvent): void {
   DETAIL_ID = id;
+  const width = 448;
+  const height = 560;
   if (ev && typeof ev.clientX === 'number' && window.innerWidth > 700) {
-    const x = Math.min(ev.clientX + 14, window.innerWidth - 410);
-    const y = Math.min(ev.clientY + 14, window.innerHeight - 160);
-    DETAIL_POS = { x: Math.max(10, x), y: Math.max(66, y) };
+    let x = ev.clientX + 16;
+    if (x + width > window.innerWidth - 8) x = ev.clientX - width - 16;
+    let y = ev.clientY + 12;
+    if (y + height > window.innerHeight - 8) y = window.innerHeight - Math.min(height, window.innerHeight - 16) - 8;
+    DETAIL_POS = { x: Math.max(8, x), y: Math.max(58, y) };
   } else {
-    DETAIL_POS = {
-      x: Math.max(10, window.innerWidth - 410),
-      y: Math.min(90, Math.max(66, window.innerHeight - 600)),
-    };
+    DETAIL_POS = { x: Math.max(8, window.innerWidth - width - 12), y: 60 };
   }
   renderDetail();
 }
@@ -609,73 +531,76 @@ function renderDetail(): void {
   const maxStat = Math.max(100, ...stats.map(([, v]) => v));
   const sm = starsideMatch(it);
   const tier = sm?.rec?.tier || '';
+  const isBest = group?.best.id === it.id;
+  el.className = `detail rarity-${Math.min(it.rarity, 7)}`;
   el.style.left = DETAIL_POS.x + 'px';
   el.style.top = DETAIL_POS.y + 'px';
   el.style.maxHeight = Math.max(220, window.innerHeight - DETAIL_POS.y - 12) + 'px';
-  el.classList.remove('hidden');
-  el.innerHTML = `
-    <div class="dHero rarity-${Math.min(it.rarity, 7)}">
-      <button class="btn sm ghost dClose" data-act="close">✕</button>
-      <img class="dHeroImg" src="${esc(it.icon)}" alt="" />
-      <div class="dPower">${it.power || ''}</div>
-      ${tier ? `<div class="dTier">Starside ${esc(tier)}</div>` : ''}
+
+  const sidecar = `<div class="dSide">
+    <div class="sLbl">移动 / 装备</div>
+    ${it.transferable ? `
+      ${it.ownerId !== 'vault' ? `<button class="sBtn" data-act="quick-move" data-target="vault">存入仓库</button>` : ''}
+      ${CHARACTERS.map((c) => `
+        ${canEquipOn(it, c) ? `<button class="sBtn primary" data-act="quick-equip" data-char="${esc(c.id)}">装备到 ${esc(c.className)}</button>` : ''}
+        ${it.ownerId !== c.id ? `<button class="sBtn" data-act="quick-move" data-target="${esc(c.id)}">转移到 ${esc(c.className)}</button>` : ''}
+      `).join('')}
+    ` : '<div class="tiny" style="padding:4px">不可转移</div>'}
+    <div class="sLbl">锁定 / 标签</div>
+    <button class="sBtn ${it.locked ? 'on' : ''}" data-act="toggle-lock">${it.locked ? '🔓 已锁定' : '🔒 锁定'}</button>
+    <button class="sBtn ${tag === 'favorite' ? 'on' : ''}" data-act="quick-tag" data-tag="favorite">★ 收藏</button>
+    <button class="sBtn ${tag === 'keep' ? 'on' : ''}" data-act="quick-tag" data-tag="keep">✓ 保留</button>
+    <button class="sBtn ${tag === 'junk' ? 'on' : ''}" data-act="quick-tag" data-tag="junk">✕ 冗余</button>
+    <div class="sLbl">说明</div>
+    <div class="tiny" style="padding:2px 4px">仅锁定/转移/装备，无法分解道具。</div>
+  </div>`;
+
+  el.innerHTML = `<div class="dMain">
+    <div class="dHead">
+      <button class="dClose" data-act="close" title="关闭">✕</button>
+      <div class="dName">${esc(it.name)}</div>
+      <div class="dSub">${esc(it.rarityName)} · ${esc(it.category)}${it.className !== '通用' ? ` · ${esc(it.className)}` : ''}</div>
+      <div class="dBadges">
+        ${it.power ? `<span>装等 ${it.power}</span>` : ''}
+        <span>${esc(it.owner)}</span>
+        ${tier ? `<span class="tier">Starside ${esc(tier)}</span>` : ''}
+        ${isBest ? '<span class="best">★ 最优</span>' : group ? '<span class="dup">重复件</span>' : ''}
+        ${it.equipped ? '<span>已装备</span>' : ''}${it.inLoadout ? '<span>配装中</span>' : ''}
+        ${it.masterwork ? '<span>精铸</span>' : ''}${it.crafted ? '<span>可塑形</span>' : ''}
+      </div>
     </div>
-    <div class="dBody">
-      <div class="tiny">${esc(it.rarityName)} · ${esc(it.category)} · ${esc(it.className)}</div>
-      <h2>${esc(it.name)}</h2>
-      <div class="tiny dMeta">${esc(it.owner)}${it.equipped ? ' · 已装备' : ''}${it.inLoadout ? ' · 配装中' : ''}${it.masterwork ? ' · 精铸' : ''}${it.crafted ? ' · 可塑形' : ''}${it.locked ? ' · 🔒 已锁定' : ''}</div>
-      <div class="dActions">
-        <button class="btn sm ${it.locked ? '' : 'primary'}" data-act="toggle-lock">${it.locked ? '🔓 解锁' : '🔒 锁定'}</button>
-        <label class="check"><input type="checkbox" data-tag="favorite" ${tag === 'favorite' ? 'checked' : ''} />收藏保护</label>
-        <label class="check"><input type="checkbox" data-tag="keep" ${tag === 'keep' ? 'checked' : ''} />保留</label>
-      </div>
-      ${it.transferable ? `<div class="dMoveBox">
-        <div class="lbl">快捷移动（也可直接拖拽道具）</div>
-        <div class="dMoveRow">
-          ${it.ownerId !== 'vault' ? `<button class="btn xs" data-act="quick-move" data-target="vault">存入仓库</button>` : ''}
-          ${CHARACTERS.map((c) => {
-            const canEquip = canEquipOn(it, c);
-            const canTransfer = it.ownerId !== c.id;
-            return `${canEquip ? `<button class="btn xs primary" data-act="quick-equip" data-char="${esc(c.id)}">装备到 ${esc(c.className)}</button>` : ''}
-              ${canTransfer ? `<button class="btn xs" data-act="quick-move" data-target="${esc(c.id)}">转到 ${esc(c.className)}</button>` : ''}`;
-          }).join('')}
-        </div>
-      </div>` : '<div class="tiny" style="margin-top:8px">此道具不可转移</div>'}
-      ${group ? `<div class="sec"><h4>重复组 · ${group.items.length} 件</h4>
-        <div class="note">${it.id === group.best.id ? '★ 此件为本组推荐保留的最优装备' : `本组推荐保留：${esc(group.best.name)}（${group.best.power} · ${esc(group.best.owner)}）`}</div>
-        <div class="dGroupItems">${group.items
-          .map((g) => `<button class="btn sm ${g.id === it.id ? 'primary' : ''}" data-act="item" data-id="${esc(g.id)}">${g.id === group.best.id ? '★ ' : ''}${esc(g.name)} · ${g.power}</button>`)
-          .join('')}</div></div>` : ''}
-      ${sm ? (() => {
-        const names = ['枪管', '弹匣', 'Perk 1', 'Perk 2'];
-        return `<div class="sec"><h4>Starside PvE 评级 · ${esc(sm.grade)} 档 <span class="tiny">${esc(sm.label)} · 命中 ${sm.hits}/4</span></h4>
-          <div class="dRecList">${sm.rec.slots.slice(0, 4).map((opts, idx) =>
-            `<div class="dRecRow ${sm.detail[idx] ? 'hit' : ''}"><span>${names[idx] || `槽位 ${idx + 1}`}${sm.detail[idx] ? ' ✓' : ''}</span><span>${esc((opts || []).join(' / ') || '不限')}</span></div>`
-          ).join('')}</div>
-          <div class="tiny" style="margin-top:6px">来自 <a href="https://starside.work/" target="_blank" rel="noopener">Starside</a>（CC BY-NC-SA 4.0）</div>
-        </div>`;
-      })() : ''}
-      <div class="sec"><h4>特性 / Perk ${it.selectedPerks.length ? `<span class="tiny">${it.selectedPerks.length} 项</span>` : ''}</h4>
-        ${it.perkSlots.length
-          ? `<div class="dPerks">${it.perkSlots.map((p) => `<div class="dPerk">
-              ${p.plugIcon ? `<img src="https://www.bungie.net${esc(p.plugIcon)}" alt="" loading="lazy" />` : '<span class="dPerkDot"></span>'}
-              <div><small>${esc(p.category)}</small><b>${esc(p.selected)}</b></div>
-            </div>`).join('')}</div>`
-          : it.selectedPerks.length
-            ? it.selectedPerks.map((p) => `<div class="perk sel">${esc(p)}</div>`).join('')
-            : '<div class="tiny">无已选 Perk 数据</div>'}
-      </div>
-      <div class="sec"><h4>属性</h4>
-        ${stats.length
-          ? `<div class="dStats">${stats.map(([h, v]) =>
-              `<div class="dStat"><span>${esc(mf.statName(h))}</span><div class="dBar"><i style="width:${Math.min(100, Math.round((v / maxStat) * 100))}%"></i></div><b>${v}</b></div>`
-            ).join('')}</div>`
-          : '<div class="tiny">无属性数据</div>'}
-      </div>
-      <div class="sec"><h4>安全说明</h4>
-        <div class="tiny">本页面只能锁定 / 转移 / 装备，无法分解或销毁道具。${isProtected(it, TAGS, OPTS.protectTagged) ? '此件属于受保护范围，自动清理不会解锁它。' : ''}</div>
-      </div>
-    </div>`;
+    ${it.perkSlots.length ? `<div class="dSockets">${it.perkSlots.map((p) =>
+      `<div class="dSocket" title="${esc(p.category)}：${esc(p.selected)}">
+        ${p.plugIcon ? `<img src="https://www.bungie.net${esc(p.plugIcon)}" loading="lazy" alt="" />` : ''}
+        <small>${esc(p.category)}</small>
+      </div>`).join('')}</div>` : ''}
+    ${it.perkSlots.length ? `<div class="dSec"><h4>特性 / 插槽</h4>
+      ${it.perkSlots.map((p) => `<div class="perkRow">
+        ${p.plugIcon ? `<img src="https://www.bungie.net${esc(p.plugIcon)}" loading="lazy" alt="" />` : ''}
+        <small>${esc(p.category)}</small><b>${esc(p.selected)}</b>
+      </div>`).join('')}
+    </div>` : ''}
+    ${sm ? (() => {
+      const names = ['枪管', '弹匣', 'Perk 1', 'Perk 2'];
+      return `<div class="dSec"><h4>Starside PvE 评级 <span>${esc(sm.grade)} · 命中 ${sm.hits}/4</span></h4>
+        ${sm.rec.slots.slice(0, 4).map((opts, idx) =>
+          `<div class="dRecRow ${sm.detail[idx] ? 'hit' : ''}"><span>${names[idx] || `槽位 ${idx + 1}`}${sm.detail[idx] ? ' ✓' : ''}</span><span>${esc((opts || []).join(' / ') || '不限')}</span></div>`
+        ).join('')}
+        <div class="tiny" style="margin-top:4px">来自 <a href="https://starside.work/" target="_blank" rel="noopener">Starside</a>（CC BY-NC-SA 4.0）</div>
+      </div>`;
+    })() : ''}
+    ${stats.length ? `<div class="dSec"><h4>属性</h4>
+      ${stats.map(([h, v]) => `<div class="dStat"><span>${esc(mf.statName(h))}</span>
+        <div class="dBar"><i style="width:${Math.min(100, Math.round((v / maxStat) * 100))}%"></i></div><b>${v}</b></div>`).join('')}
+    </div>` : ''}
+    ${group ? `<div class="dSec"><h4>重复组 · ${group.items.length} 件</h4>
+      <div class="tiny" style="margin-bottom:6px">${isBest ? '★ 此件为本组推荐保留的最优装备' : `本组推荐保留：${esc(group.best.name)}（${group.best.power} · ${esc(group.best.owner)}）`}</div>
+      <div class="dGroupItems">${group.items.map((g) =>
+        `<button class="btn sm ${g.id === it.id ? 'primary' : ''}" data-act="item" data-id="${esc(g.id)}">${g.id === group.best.id ? '★ ' : ''}${esc(g.name)} · ${g.power}</button>`
+      ).join('')}</div>
+    </div>` : ''}
+    ${isProtected(it, TAGS, OPTS.protectTagged) ? `<div class="dSec"><div class="tiny">此件属于受保护范围，自动清理不会解锁它。</div></div>` : ''}
+  </div>${sidecar}`;
 }
 
 /* ---------- 拖拽与移动 ---------- */
@@ -686,19 +611,16 @@ function canEquipOn(it: D2Item, c: CharacterInfo): boolean {
 function canDropTo(el: HTMLElement, it: D2Item): boolean {
   const drop = el.dataset.drop;
   if (!drop || !it.transferable) return false;
-  if (drop === 'vault' || drop === 'vault-bucket') return it.ownerId !== 'vault';
+  if (drop === 'vault') return it.ownerId !== 'vault';
   const c = charById(el.dataset.char || '');
   if (!c) return false;
   if (drop === 'equip') {
-    if (Number(el.dataset.bucket) !== it.bucketHash) return false;
+    const bk = el.dataset.bucket;
+    if (bk && bk !== String(it.bucketHash) && bk !== it.category) return false;
     if (!canEquipOn(it, c)) return false;
     return !(it.ownerId === c.id && it.equipped);
   }
-  if (drop === 'char' || drop === 'char-bucket') {
-    if (it.ownerId === c.id) return false;
-    if (drop === 'char-bucket' && Number(el.dataset.bucket) !== it.bucketHash) return false;
-    return true;
-  }
+  if (drop === 'char') return it.ownerId !== c.id;
   return false;
 }
 
@@ -768,7 +690,7 @@ async function performMove(it: D2Item, targetCharId: string | 'vault', equip: bo
   const targetName = charLabel(targetCharId);
   try {
     status(equip ? `装备 ${it.name}…` : `转移 ${it.name}…`);
-    if (targetCharId !== 'vault' && it.ownerId !== targetCharId) {
+    if (targetCharId === 'vault' || it.ownerId !== targetCharId) {
       await transferItem(
         ACCOUNT,
         {
@@ -781,20 +703,7 @@ async function performMove(it: D2Item, targetCharId: string | 'vault', equip: bo
         CFG.apiKey,
         TOKEN.accessToken,
       );
-      await new Promise((r) => setTimeout(r, 320));
-    } else if (targetCharId === 'vault') {
-      await transferItem(
-        ACCOUNT,
-        {
-          itemId: it.id,
-          itemHash: it.hash,
-          quantity: it.quantity,
-          sourceCharacterId: it.characterId,
-          targetCharacterId: 'vault',
-        },
-        CFG.apiKey,
-        TOKEN.accessToken,
-      );
+      if (equip) await new Promise((r) => setTimeout(r, 320));
     }
     if (equip) {
       await equipItem(ACCOUNT, targetCharId, it.id, CFG.apiKey, TOKEN.accessToken);
@@ -811,44 +720,25 @@ async function performMove(it: D2Item, targetCharId: string | 'vault', equip: bo
 }
 
 /* ---------- 事件处理 ---------- */
-function onSidebarClick(e: Event): void {
-  const target = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
-  if (!target) return;
-  const act = target.dataset.act;
-  if (act === 'side-focus') {
-    const col = target.dataset.col || 'all';
-    FILTER.owner = FILTER.owner === col ? 'all' : col;
-    PAGE = 1;
-    render();
-  } else if (act === 'side-toggle') {
-    const key = target.dataset.f as 'onlyDupe' | 'onlyBest' | 'onlyUnlocked';
-    FILTER[key] = !FILTER[key];
-    PAGE = 1;
-    render();
-  } else if (act === 'side-kind') {
-    const k = target.dataset.k || 'all';
-    FILTER.kind = FILTER.kind === k ? 'all' : k;
-    PAGE = 1;
-    render();
-  } else if (act === 'side-tab') {
-    TAB = target.dataset.tab as any;
-    PAGE = 1;
-    render();
-  } else if (act === 'side-refresh') {
-    void loadAll(true);
-  }
+function onNavClick(e: Event): void {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-nav]');
+  if (!b) return;
+  TAB = b.dataset.nav as any;
+  FILTER.owner = 'all';
+  render();
+}
+
+function onHeaderClick(e: Event): void {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-act="head-focus"]');
+  if (!t) return;
+  const col = t.dataset.col || 'all';
+  FILTER.owner = FILTER.owner === col ? 'all' : col;
+  render();
 }
 
 function onTabChange(e: Event): void {
   const el = e.target as HTMLInputElement;
-  if (el.dataset.f) {
-    const key = el.dataset.f as keyof typeof FILTER;
-    (FILTER as any)[key] = el.type === 'checkbox' ? el.checked : el.value;
-    PAGE = 1;
-    renderVault(dupeIds(), bestIds());
-    renderSidebar(dupeIds(), bestIds());
-    refreshDropHints();
-  } else if (el.dataset.o) {
+  if (el.dataset.o) {
     if (el.dataset.o === 'exact') OPTS.mode = el.checked ? 'exact' : 'loose';
     if (el.dataset.o === 'ownerScope') OPTS.ownerScope = el.checked ? 'same' : 'all';
     if (el.dataset.o === 'unlockRedundant') OPTS.unlockRedundant = el.checked;
@@ -867,39 +757,21 @@ function onTabClick(e: Event): void {
   const act = target.dataset.act;
   if (act === 'item') {
     openDetail(target.dataset.id || '', e as MouseEvent);
-  } else if (act === 'prev') {
-    PAGE--;
-    renderVault(dupeIds(), bestIds());
-  } else if (act === 'next') {
-    PAGE++;
-    renderVault(dupeIds(), bestIds());
   } else if (act === 'toggle-group') {
     const key = target.dataset.key!;
     if (COLLAPSED.has(key)) COLLAPSED.delete(key);
     else COLLAPSED.add(key);
     renderDupes();
-  } else if (act === 'view-dim' || act === 'view-flat') {
-    VIEW = act === 'view-dim' ? 'dim' : 'flat';
-    renderVault(dupeIds(), bestIds());
-  } else if (act === 'dim-focus') {
-    const col = target.dataset.col || 'all';
-    FILTER.owner = FILTER.owner === col ? 'all' : col;
-    render();
-  } else if (act === 'dim-col-toggle') {
-    const key = 'col:' + (target.dataset.col || '');
+  } else if (act === 'toggle-cat') {
+    const key = 'cat:' + target.dataset.cat;
+    if (COLLAPSED_CATS.has(key)) COLLAPSED_CATS.delete(key);
+    else COLLAPSED_CATS.add(key);
+    renderInventory(dupeIds(), bestIds());
+  } else if (act === 'toggle-bucket') {
+    const key = target.dataset.bucket!;
     if (COLLAPSED.has(key)) COLLAPSED.delete(key);
     else COLLAPSED.add(key);
-    renderVault(dupeIds(), bestIds());
-  } else if (act === 'dim-bucket') {
-    const key = `${target.dataset.col}|${target.dataset.bucket}`;
-    if (COLLAPSED_BUCKETS.has(key)) COLLAPSED_BUCKETS.delete(key);
-    else COLLAPSED_BUCKETS.add(key);
-    renderVault(dupeIds(), bestIds());
-  } else if (act === 'dim-more') {
-    const key = `${target.dataset.col}|${target.dataset.bucket}`;
-    if (EXPANDED_BUCKETS.has(key)) EXPANDED_BUCKETS.delete(key);
-    else EXPANDED_BUCKETS.add(key);
-    renderVault(dupeIds(), bestIds());
+    renderInventory(dupeIds(), bestIds());
   } else if (act === 'select-all') {
     PLAN_SELECTED = new Set(PLAN.map(actionKey));
     renderPlan();
@@ -933,6 +805,12 @@ function onDetailClick(e: Event): void {
     const it = ITEMS.find((x) => x.id === DETAIL_ID);
     if (!it) return;
     void performMove(it, target.dataset.target || target.dataset.char || 'vault', act === 'quick-equip');
+  } else if (act === 'quick-tag') {
+    if (!DETAIL_ID) return;
+    const tag = target.dataset.tag as TagValue;
+    TAGS = saveTag(DETAIL_ID, TAGS[DETAIL_ID] === tag ? undefined : tag);
+    recompute();
+    render();
   } else if (act === 'toggle-lock') {
     const it = ITEMS.find((x) => x.id === DETAIL_ID);
     if (!it || !ACCOUNT || !TOKEN) return;

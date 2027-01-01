@@ -3,19 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>LizD2 · 仓库道具管理</title>
+  <title>LIZD2 · Destiny 2 仓库管理</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>◆</text></svg>" />
 </head>
 <body>
   <div id="app">
     <header class="topbar">
-      <div class="brand"><span class="logo">◆</span> LIZD2 <small>VAULT MANAGER</small></div>
+      <div class="brand"><span class="logo">◆</span> LIZD2</div>
+      <div class="searchWrap">
+        <input id="search" type="search" placeholder="搜索装备 / 特性 · 支持 is:dupe  is:locked  is:best  tag:favorite" autocomplete="off" />
+        <span id="searchCount" class="searchCount"></span>
+      </div>
       <div class="top-actions">
         <span id="status" class="status">初始化中…</span>
         <button id="btnLogin" class="btn primary hidden">Bungie 登录</button>
-        <button id="btnRefresh" class="btn ghost hidden">刷新库存</button>
+        <button id="btnRefresh" class="btn ghost hidden" title="刷新库存">↻</button>
         <button id="btnLogout" class="btn ghost hidden">退出</button>
-        <button id="btnSettings" class="btn ghost">设置</button>
+        <button id="btnSettings" class="btn ghost" title="设置">⚙</button>
       </div>
     </header>
 
@@ -35,11 +39,23 @@
     </section>
 
     <div id="workbench" class="workbench hidden">
-      <aside id="sidebar" class="sidebar"></aside>
-      <main id="main" class="mainArea">
-        <div id="stats" class="stats"></div>
-        <div id="tabContent"></div>
-      </main>
+      <div class="dimNav">
+        <button class="navBtn active" data-nav="vault">库存</button>
+        <button class="navBtn" data-nav="dupes">重复分组 <span id="navDupes"></span></button>
+        <button class="navBtn" data-nav="plan">锁定预演 <span id="navPlan"></span></button>
+        <div class="navSpacer"></div>
+        <label class="check"><input type="checkbox" id="chkDupe" />只看重复</label>
+        <label class="check"><input type="checkbox" id="chkBest" />只看最优</label>
+        <label class="check"><input type="checkbox" id="chkUnlocked" />只看未锁</label>
+        <select id="selKind">
+          <option value="all">全部类型</option>
+          <option value="weapon">武器</option>
+          <option value="armor">护甲</option>
+          <option value="other">其他</option>
+        </select>
+      </div>
+      <div id="dimHeader" class="dimHeader"></div>
+      <main id="tabContent"></main>
     </div>
 
     <aside id="detail" class="detail hidden"></aside>
