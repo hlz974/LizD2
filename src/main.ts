@@ -530,7 +530,7 @@ function showSettings(): void {
     <h3>凭证设置</h3>
     <div class="note" style="margin-bottom:14px">
       当前 OAuth 回调地址：<code>${esc(CFG?.redirectUri || location.origin + '/LizD2/')}</code><br>
-      需与 Bungie 应用门户中注册的 Redirect URL 完全一致；Client ID 为 Public 类型，无需 client_secret。
+      需与 <a href="https://www.bungie.net/en/Application" target="_blank" rel="noopener">Bungie 应用门户</a> 中注册的 Redirect URL 完全一致（含末尾斜杠）；Client Type 选 Public，Origin Header 填 <code>https://hlz974.github.io</code>。若门户里填的地址与默认不同，可在下方覆盖。
     </div>
     <div class="note" style="margin-bottom:14px">
       Starside PvE 评级数据：${starsideMeta()
@@ -541,6 +541,7 @@ function showSettings(): void {
     </div>
     <div class="field"><label>Bungie API Key</label><input id="cfgKey" placeholder="32 位 API Key" value="${esc(CFG?.apiKey || '')}" /></div>
     <div class="field"><label>OAuth Client ID</label><input id="cfgClient" placeholder="数字 Client ID" value="${esc(CFG?.clientId || '')}" /></div>
+    <div class="field"><label>OAuth 回调地址（可选，默认与部署地址一致）</label><input id="cfgRedirect" placeholder="https://hlz974.github.io/LizD2/" value="${esc(CFG?.redirectUri || '')}" /></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
       <button class="btn sm" id="cfgClear">清除本机覆盖</button>
       <button class="btn sm" id="cfgCancel">取消</button>
@@ -556,8 +557,9 @@ function showSettings(): void {
   $('cfgSave').onclick = () => {
     const key = ($('cfgKey') as HTMLInputElement).value.trim();
     const client = ($('cfgClient') as HTMLInputElement).value.trim();
+    const redirect = ($('cfgRedirect') as HTMLInputElement).value.trim();
     if (!key || !client) return toast('请填写 API Key 与 Client ID');
-    saveLocalConfig(key, client);
+    saveLocalConfig(key, client, redirect);
     $('modal').classList.add('hidden');
     location.reload();
   };
