@@ -59,21 +59,26 @@ let FILTER = {
   onlyBest: false,
 };
 
-/** 仓库每行物品列数：0 = 自动铺满（DIM 默认），1~24 = 固定列数 */
+/** 人物背包每行装备件数：0 = 自动铺满（DIM 默认），1~12 = 固定列数 */
 const COLS_KEY = 'lizd2_cols';
 const ADMIN_IDS = new Set(['33562182']);
 
 function loadCols(): number {
   const n = Number(localStorage.getItem(COLS_KEY) || 0);
-  return Number.isInteger(n) && n >= 0 && n <= 24 ? n : 0;
+  return Number.isInteger(n) && n >= 0 && n <= 12 ? n : 0;
 }
 
 function applyCols(): void {
   const el = $('tabContent');
+  const root = document.documentElement;
   if (ITEM_COLS > 0) {
+    // 角色列宽随之变化，顶部角色卡与下方桶行仍严格同列对齐
+    root.style.setProperty('--char-col',
+      `calc(${ITEM_COLS} * (var(--item-size) + var(--item-margin)) + 12px)`);
     el.style.setProperty('--item-cols', String(ITEM_COLS));
     el.classList.add('fixed-cols');
   } else {
+    root.style.removeProperty('--char-col');
     el.style.removeProperty('--item-cols');
     el.classList.remove('fixed-cols');
   }
@@ -914,8 +919,8 @@ function showSettings(): void {
   $('modal').classList.remove('hidden');
   $('modal').innerHTML = `<div class="modalCard">
     <h3>设置${isAdmin() ? ' · 管理员' : ''}</h3>
-    <div class="field"><label>仓库每行显示列数（0 = 按宽度自动铺满，1~24 = 固定列数）</label>
-      <input id="cfgCols" type="number" min="0" max="24" value="${ITEM_COLS}" /></div>
+    <div class="field"><label>人物背包每行显示件数（0 = 自动铺满，1~12 = 固定列数，推荐 3~6）</label>
+      <input id="cfgCols" type="number" min="0" max="12" value="${ITEM_COLS}" /></div>
     ${admin ? `
     <div class="note" style="margin-bottom:14px">
       当前 OAuth 回调地址：<code>${esc(CFG?.redirectUri || location.origin + '/LizD2/')}</code><br>
@@ -947,7 +952,7 @@ function showSettings(): void {
   };
   $('cfgSave').onclick = () => {
     const n = Number(($('cfgCols') as HTMLInputElement).value || 0);
-    ITEM_COLS = Number.isInteger(n) && n >= 0 && n <= 24 ? n : 0;
+    ITEM_COLS = Number.isInteger(n) && n >= 0 && n <= 12 ? n : 0;
     localStorage.setItem(COLS_KEY, String(ITEM_COLS));
     applyCols();
     const keyEl = $('cfgKey') as HTMLInputElement | null;

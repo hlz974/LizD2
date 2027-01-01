@@ -102,8 +102,8 @@ body.dragging .storeHead .dropHint{opacity:1}
 .equip-slot{display:inline-flex;flex:none}
 .sub-bucket{display:grid;grid-template-columns:repeat(auto-fill,var(--item-size));gap:var(--item-margin);
   align-content:flex-start;justify-content:start;padding:2px 0 calc(var(--item-margin) + 2px);min-height:0}
-/* 设置项：仓库每行固定列数（角色列宽固定，仍自动铺满） */
-#tabContent.fixed-cols .store-cell[data-drop="vault"] .sub-bucket{
+/* 设置项：人物背包每行列数（角色列宽随之调整，仓库列自动铺满） */
+#tabContent.fixed-cols .store-cell[data-drop="char"] .sub-bucket{
   grid-template-columns:repeat(var(--item-cols),var(--item-size))}
 .store-cell.empty .sub-bucket{min-height:0}
 
