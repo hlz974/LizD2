@@ -82,11 +82,18 @@ export async function handleOAuthCallback(clientId: string): Promise<Token | nul
     code,
     client_id: clientId,
   });
-  const res = await fetch(TOKEN_URL, {
-    method: 'POST',
-    body,
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-  });
+  let res: Response;
+  try {
+    res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      body,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+  } catch {
+    throw new Error(
+      '无法连接 Bungie 令牌接口（跨域被拒）：请在 Bungie 应用门户把 Origin Header 设为 https://hlz974.github.io（不带末尾斜杠），保存后等几分钟再试',
+    );
+  }
   const data = await res.json();
   if (!res.ok || !data.access_token) {
     throw new Error(data.error_description || data.error || `换取令牌失败 (${res.status})`);
@@ -105,11 +112,16 @@ export async function ensureToken(clientId: string): Promise<Token> {
     refresh_token: token.refreshToken,
     client_id: clientId,
   });
-  const res = await fetch(TOKEN_URL, {
-    method: 'POST',
-    body,
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-  });
+  let res: Response;
+  try {
+    res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      body,
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+  } catch {
+    throw new Error('刷新令牌时无法连接 Bungie（跨域被拒），请检查 Origin Header 配置');
+  }
   const data = await res.json();
   if (!res.ok || !data.access_token) {
     clearToken();
