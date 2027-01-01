@@ -40,8 +40,11 @@ let GROUPS: DupeGroup[] = [];
 let PLAN: LockAction[] = [];
 let PLAN_SELECTED = new Set<string>();
 let TAB: 'vault' | 'dupes' | 'plan' = 'vault';
+let VIEW: 'dim' | 'flat' = 'dim';
 let PAGE = 1;
 let COLLAPSED = new Set<string>();
+let COLLAPSED_BUCKETS = new Set<string>();
+let EXPANDED_BUCKETS = new Set<string>();
 let DETAIL_ID: string | null = null;
 let EXEC_LOG: string[] = [];
 let FILTER = {
@@ -51,7 +54,39 @@ let FILTER = {
   onlyDupe: false,
   onlyUnlocked: false,
   sort: 'power',
+  armorClass: 'all',
 };
+
+const BUCKET_ORDER = [
+  1498876634, 2465295065, 953998645, // 动能 / 能量 / 威能武器
+  3448274439, 3551918588, 14239492, 20886954, 1585787867, // 头 / 臂 / 胸 / 腿 / 职业护甲
+  402891803, // 幽灵
+  427433529, 284967655, 1109561873, 2197472680, 375726501, // 载具 / 飞船 / 快雀 / 徽标 / 记忆水晶
+];
+const CLASS_COLUMNS = [
+  { key: 'vault', label: '仓库', sub: 'VAULT' },
+  { key: 'titan', label: '泰坦', sub: 'TITAN' },
+  { key: 'hunter', label: '猎人', sub: 'HUNTER' },
+  { key: 'warlock', label: '术士', sub: 'WARLOCK' },
+];
+function columnOf(it: D2Item): string {
+  if (it.ownerId === 'vault') return 'vault';
+  if (it.owner.includes('泰坦')) return 'titan';
+  if (it.owner.includes('猎人')) return 'hunter';
+  if (it.owner.includes('术士')) return 'warlock';
+  return 'vault';
+}
+function bucketKey(it: D2Item): string {
+  return it.bucketHash ? String(it.bucketHash) : it.category;
+}
+function bucketSort(a: string, b: string): number {
+  const ia = BUCKET_ORDER.indexOf(Number(a));
+  const ib = BUCKET_ORDER.indexOf(Number(b));
+  if (ia >= 0 && ib >= 0) return ia - ib;
+  if (ia >= 0) return -1;
+  if (ib >= 0) return 1;
+  return a.localeCompare(b);
+}
 
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: unknown) =>
@@ -203,13 +238,141 @@ function render(): void {
   renderDetail();
 }
 
+function itemTile(i: D2Item, dupes: Set<string>, best: Set<string>, compact = false): string {
+  const isDupe = dupes.has(i.id);
+  const isBest = best.has(i.id);
+  const cls = [
+    compact ? 'tile' : 'item',
+    `rarity-${Math.min(i.rarity, 7)}`,
+    isDupe ? 'dupe' : '',
+    isBest ? 'best' : '',
+  ].join(' ');
+  const title = `${i.name}\n${i.power ? `装等 ${i.power} · ` : ''}${i.category} · ${i.owner}${i.locked ? ' · 已锁定' : ''}`;
+  return `<div class="${cls}" data-act="item" data-id="${esc(i.id)}" title="${esc(title)}">
+    <img class="icon" src="${esc(i.icon)}" loading="lazy" alt="" />
+    ${i.locked ? '<span class="badge locked">🔒</span>' : ''}
+    ${isBest ? '<span class="badge best">最优</span>' : isDupe ? '<span class="badge dupe">重复</span>' : ''}
+    ${compact
+      ? `<div class="tpower">${i.power || ''}</div>`
+      : `<div class="name" title="${esc(i.name)}">${esc(i.name)}</div>
+         <div class="power">${i.power || ''}</div>
+         <div class="loc">${esc(i.owner)} · ${esc(i.category)}</div>`}
+  </div>`;
+}
+
 function renderVault(dupes: Set<string>): void {
+  if (VIEW === 'dim') renderDimVault(dupes);
+  else renderFlatVault(dupes);
+}
+
+function renderDimVault(dupes: Set<string>): void {
+  const best = bestIds();
+  const q = FILTER.q.trim().toLowerCase();
+  const columnKeys = new Set(ITEMS.map(columnOf));
+  const filtered = ITEMS.filter((i) => {
+    if (FILTER.owner !== 'all' && columnOf(i) !== FILTER.owner) return false;
+    if (FILTER.kind !== 'all' && i.kind !== FILTER.kind) return false;
+    if (FILTER.armorClass !== 'all' && i.kind === 'armor' && String(i.classType) !== FILTER.armorClass) return false;
+    if (FILTER.onlyDupe && !dupes.has(i.id)) return false;
+    if (FILTER.onlyUnlocked && i.locked) return false;
+    if (q && !`${i.name} ${i.category} ${i.selectedPerks.join(' ')} ${TAGS[i.id] || ''}`.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
+  filtered.sort((a, b) => {
+    if (FILTER.sort === 'name') return a.name.localeCompare(b.name);
+    if (FILTER.sort === 'dupe') return Number(dupes.has(b.id)) - Number(dupes.has(a.id)) || b.power - a.power;
+    return b.power - a.power;
+  });
+
+  // 按「职业/仓库」分列 → 每列内按「部位」分区
+  const cols = CLASS_COLUMNS.filter((c) => c.key === 'all' || columnKeys.has(c.key as any));
+  const colHtml = cols
+    .map((col) => {
+      const colItems =
+        col.key === 'all' ? filtered : filtered.filter((i) => columnOf(i) === col.key);
+      const colDupes = colItems.filter((i) => dupes.has(i.id)).length;
+      const buckets = new Map<string, D2Item[]>();
+      for (const it of colItems) {
+        const k = bucketKey(it);
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k)!.push(it);
+      }
+      const sortedKeys = [...buckets.keys()].sort(bucketSort);
+      const body = sortedKeys
+        .map((k) => {
+          const arr = buckets.get(k)!;
+          const label = arr[0]?.category || k;
+          const bCollapsed = COLLAPSED_BUCKETS.has(`${col.key}|${k}`);
+          const bExpanded = EXPANDED_BUCKETS.has(`${col.key}|${k}`);
+          const LIMIT = 24;
+          const shown = bExpanded ? arr : arr.slice(0, LIMIT);
+          const dupeCount = arr.filter((i) => dupes.has(i.id)).length;
+          return `<div class="dimBucket">
+            <div class="dimBucketHead" data-act="dim-bucket" data-col="${esc(col.key)}" data-bucket="${esc(k)}">
+              <b>${esc(label)}</b>
+              <span>${arr.length} 件${dupeCount ? ` · <em class="dupeNum">${dupeCount} 重复</em>` : ''}</span>
+              <span class="toggle">${bCollapsed ? '▸' : '▾'}</span>
+            </div>
+            ${bCollapsed ? '' : `<div class="grid tileGrid">${shown.map((i) => itemTile(i, dupes, best, true)).join('')}</div>
+              ${arr.length > LIMIT ? `<button class="btn sm ghost dimMore" data-act="dim-more" data-col="${esc(col.key)}" data-bucket="${esc(k)}">${bExpanded ? '收起' : `显示全部 ${arr.length} 件`}</button>` : ''}`}
+          </div>`;
+        })
+        .join('');
+      const colCollapsed = COLLAPSED.has('col:' + col.key);
+      return `<section class="dimCol ${FILTER.owner === col.key ? 'focused' : ''}">
+        <div class="dimColHead">
+          <div class="dimColName" data-act="dim-focus" data-col="${esc(col.key)}" title="点击只看这一列"><b>${esc(col.label)}</b><small>${esc(col.sub)}</small></div>
+          <div class="dimColMeta"><span>${colItems.length} 件</span>${colDupes ? `<span class="dupeNum">${colDupes} 重复</span>` : ''}<span class="toggle" data-act="dim-col-toggle" data-col="${esc(col.key)}">${colCollapsed ? '▸' : '▾'}</span></div>
+        </div>
+        ${colCollapsed ? '' : body || '<div class="tiny" style="padding:12px">无匹配道具</div>'}
+      </section>`;
+    })
+    .join('');
+
+  $('tabContent').innerHTML = `
+    <div class="toolbar">
+      <div class="viewSwitch">
+        <button class="btn sm ${VIEW === 'dim' ? 'primary' : ''}" data-act="view-dim">职业/部位分栏</button>
+        <button class="btn sm ${VIEW === 'flat' ? 'primary' : ''}" data-act="view-flat">平铺网格</button>
+      </div>
+      <select data-f="kind">
+        <option value="all" ${FILTER.kind === 'all' ? 'selected' : ''}>全部类型</option>
+        <option value="weapon" ${FILTER.kind === 'weapon' ? 'selected' : ''}>武器</option>
+        <option value="armor" ${FILTER.kind === 'armor' ? 'selected' : ''}>护甲</option>
+        <option value="other" ${FILTER.kind === 'other' ? 'selected' : ''}>其他</option>
+      </select>
+      <select data-f="armorClass">
+        <option value="all" ${FILTER.armorClass === 'all' ? 'selected' : ''}>全部职业护甲</option>
+        <option value="0" ${FILTER.armorClass === '0' ? 'selected' : ''}>泰坦护甲</option>
+        <option value="1" ${FILTER.armorClass === '1' ? 'selected' : ''}>猎人护甲</option>
+        <option value="2" ${FILTER.armorClass === '2' ? 'selected' : ''}>术士护甲</option>
+        <option value="3" ${FILTER.armorClass === '3' ? 'selected' : ''}>通用护甲</option>
+      </select>
+      <input type="search" data-f="q" placeholder="搜索名称 / Perk / 标签" value="${esc(FILTER.q)}" />
+      <select data-f="sort">
+        <option value="power" ${FILTER.sort === 'power' ? 'selected' : ''}>按装等</option>
+        <option value="name" ${FILTER.sort === 'name' ? 'selected' : ''}>按名称</option>
+        <option value="dupe" ${FILTER.sort === 'dupe' ? 'selected' : ''}>重复优先</option>
+      </select>
+      <label class="check"><input type="checkbox" data-f="onlyDupe" ${FILTER.onlyDupe ? 'checked' : ''} />只看重复</label>
+      <label class="check"><input type="checkbox" data-f="onlyUnlocked" ${FILTER.onlyUnlocked ? 'checked' : ''} />只看未锁</label>
+      <span class="tiny">${filtered.length} 件</span>
+    </div>
+    <div class="dimLayout">${colHtml}</div>`;
+  bindSearch();
+}
+
+function renderFlatVault(dupes: Set<string>): void {
   const best = bestIds();
   const q = FILTER.q.trim().toLowerCase();
   const owners = [...new Set(ITEMS.map((i) => i.owner))];
   const filtered = ITEMS.filter((i) => {
-    if (FILTER.owner !== 'all' && i.owner !== FILTER.owner) return false;
+    if (FILTER.owner !== 'all' && FILTER.owner !== 'vault' && FILTER.owner !== 'titan' && FILTER.owner !== 'hunter' && FILTER.owner !== 'warlock' && i.owner !== FILTER.owner) return false;
+    if (FILTER.owner !== 'all' && ['vault', 'titan', 'hunter', 'warlock'].includes(FILTER.owner) && columnOf(i) !== FILTER.owner) return false;
     if (FILTER.kind !== 'all' && i.kind !== FILTER.kind) return false;
+    if (FILTER.armorClass !== 'all' && i.kind === 'armor' && String(i.classType) !== FILTER.armorClass) return false;
     if (FILTER.onlyDupe && !dupes.has(i.id)) return false;
     if (FILTER.onlyUnlocked && i.locked) return false;
     if (q && !`${i.name} ${i.category} ${i.selectedPerks.join(' ')} ${TAGS[i.id] || ''}`.toLowerCase().includes(q)) {
@@ -228,8 +391,12 @@ function renderVault(dupes: Set<string>): void {
   PAGE = Math.min(PAGE, totalPages);
   const pageItems = filtered.slice((PAGE - 1) * perPage, PAGE * perPage);
 
-  const html = `
+  $('tabContent').innerHTML = `
     <div class="toolbar">
+      <div class="viewSwitch">
+        <button class="btn sm ${VIEW === 'dim' ? 'primary' : ''}" data-act="view-dim">职业/部位分栏</button>
+        <button class="btn sm ${VIEW === 'flat' ? 'primary' : ''}" data-act="view-flat">平铺网格</button>
+      </div>
       <select data-f="owner"><option value="all">全部位置</option>${owners
         .map((o) => `<option value="${esc(o)}" ${FILTER.owner === o ? 'selected' : ''}>${esc(o)}</option>`)
         .join('')}</select>
@@ -238,6 +405,13 @@ function renderVault(dupes: Set<string>): void {
         <option value="weapon" ${FILTER.kind === 'weapon' ? 'selected' : ''}>武器</option>
         <option value="armor" ${FILTER.kind === 'armor' ? 'selected' : ''}>护甲</option>
         <option value="other" ${FILTER.kind === 'other' ? 'selected' : ''}>其他</option>
+      </select>
+      <select data-f="armorClass">
+        <option value="all" ${FILTER.armorClass === 'all' ? 'selected' : ''}>全部职业护甲</option>
+        <option value="0" ${FILTER.armorClass === '0' ? 'selected' : ''}>泰坦护甲</option>
+        <option value="1" ${FILTER.armorClass === '1' ? 'selected' : ''}>猎人护甲</option>
+        <option value="2" ${FILTER.armorClass === '2' ? 'selected' : ''}>术士护甲</option>
+        <option value="3" ${FILTER.armorClass === '3' ? 'selected' : ''}>通用护甲</option>
       </select>
       <input type="search" data-f="q" placeholder="搜索名称 / Perk / 标签" value="${esc(FILTER.q)}" />
       <select data-f="sort">
@@ -249,27 +423,16 @@ function renderVault(dupes: Set<string>): void {
       <label class="check"><input type="checkbox" data-f="onlyUnlocked" ${FILTER.onlyUnlocked ? 'checked' : ''} />只看未锁</label>
       <span class="tiny">${filtered.length} 件</span>
     </div>
-    <div class="grid">${pageItems
-      .map((i) => {
-        const isDupe = dupes.has(i.id);
-        const isBest = best.has(i.id);
-        const cls = ['item', `rarity-${Math.min(i.rarity, 7)}`, isDupe ? 'dupe' : '', isBest ? 'best' : ''].join(' ');
-        return `<div class="${cls}" data-act="item" data-id="${esc(i.id)}">
-          <img class="icon" src="${esc(i.icon)}" loading="lazy" alt="" />
-          ${i.locked ? '<span class="badge locked">🔒</span>' : ''}
-          ${isBest ? '<span class="badge best">最优</span>' : isDupe ? '<span class="badge dupe">重复</span>' : ''}
-          <div class="name" title="${esc(i.name)}">${esc(i.name)}</div>
-          <div class="power">${i.power || ''}</div>
-          <div class="loc">${esc(i.owner)} · ${esc(i.category)}</div>
-        </div>`;
-      })
-      .join('')}</div>
+    <div class="grid">${pageItems.map((i) => itemTile(i, dupes, best, false)).join('')}</div>
     <div class="pager">
       <button class="btn sm" data-act="prev" ${PAGE <= 1 ? 'disabled' : ''}>上一页</button>
       <span>第 ${PAGE} / ${totalPages} 页</span>
       <button class="btn sm" data-act="next" ${PAGE >= totalPages ? 'disabled' : ''}>下一页</button>
     </div>`;
-  $('tabContent').innerHTML = html;
+  bindSearch();
+}
+
+function bindSearch(): void {
   const qInput = $('tabContent').querySelector('input[data-f="q"]') as HTMLInputElement | null;
   if (qInput) {
     qInput.oninput = () => {
@@ -377,44 +540,60 @@ function renderDetail(): void {
   const group = GROUPS.find((g) => g.items.some((x) => x.id === it.id));
   const mf = MANIFEST;
   const stats = Object.entries(it.stats).sort((a, b) => Number(a[0]) - Number(b[0]));
+  const maxStat = Math.max(100, ...stats.map(([, v]) => v));
+  const sm = starsideMatch(it);
+  const tier = sm?.rec?.tier || '';
   el.classList.remove('hidden');
   el.innerHTML = `
-    <button class="btn sm ghost close" data-act="close">✕ 关闭</button>
-    <img class="heroImg" src="${esc(it.icon)}" alt="" />
-    <div class="tiny">${esc(it.rarityName)} · ${esc(it.category)} · ${esc(it.className)}</div>
-    <h2>${esc(it.name)}</h2>
-    <div class="tiny">装等 ${it.power} · ${esc(it.owner)}${it.equipped ? ' · 已装备' : ''}${it.inLoadout ? ' · 配装中' : ''}${it.masterwork ? ' · 精铸' : ''}${it.crafted ? ' · 可塑形' : ''}</div>
-    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-      <button class="btn sm ${it.locked ? '' : 'primary'}" data-act="toggle-lock">
-        ${it.locked ? '🔓 解锁' : '🔒 锁定'}
-      </button>
-      <label class="check"><input type="checkbox" data-tag="favorite" ${tag === 'favorite' ? 'checked' : ''} />收藏保护</label>
-      <label class="check"><input type="checkbox" data-tag="keep" ${tag === 'keep' ? 'checked' : ''} />保留</label>
+    <div class="dHero rarity-${Math.min(it.rarity, 7)}">
+      <button class="btn sm ghost dClose" data-act="close">✕</button>
+      <img class="dHeroImg" src="${esc(it.icon)}" alt="" />
+      <div class="dPower">${it.power || ''}</div>
+      ${tier ? `<div class="dTier">Starside ${esc(tier)}</div>` : ''}
     </div>
-    ${group ? `<div class="sec"><h4>重复组 · ${group.items.length} 件</h4>
-      <div class="note">${it.id === group.best.id ? '★ 此件为本组推荐保留的最优装备' : `本组推荐保留：${esc(group.best.name)}（${group.best.power} · ${esc(group.best.owner)}）`}</div>
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${group.items
-        .map((g) => `<button class="btn sm" data-act="item" data-id="${esc(g.id)}">${g.id === group.best.id ? '★ ' : ''}${esc(g.name)} · ${g.power}</button>`)
-        .join('')}</div></div>` : ''}
-    ${starsideMatch(it) ? (() => {
-      const sm = starsideMatch(it)!;
-      const names = ['枪管', '弹匣', 'Perk 1', 'Perk 2'];
-      return `<div class="sec"><h4>Starside PvE 评级 · ${esc(sm.rec.tier || '-')} 档</h4>
-        <div class="note">${esc(sm.grade)} 档 · ${esc(sm.label)}（命中 ${sm.hits}/4 列）</div>
-        <div style="margin-top:8px">${sm.rec.slots.slice(0, 4).map((opts, idx) =>
-          `<div class="statLine"><span>${names[idx] || `槽位 ${idx + 1}`}${sm.detail[idx] ? ' ✓' : ''}</span><span>${esc((opts || []).join(' / ') || '不限')}</span></div>`
-        ).join('')}</div>
-        <div class="tiny" style="margin-top:6px">推荐数据来自 <a href="https://starside.work/" target="_blank" rel="noopener">Starside</a>（CC BY-NC-SA 4.0）</div>
-      </div>`;
-    })() : ''}
-    <div class="sec"><h4>已选 Perk / 特性</h4>
-      ${it.selectedPerks.length ? it.selectedPerks.map((p) => `<div class="perk sel">${esc(p)}</div>`).join('') : '<div class="tiny">无额外 Perk 信息</div>'}
-    </div>
-    <div class="sec"><h4>属性</h4>
-      ${stats.length ? stats.map(([h, v]) => `<div class="statLine"><span>${esc(mf.statName(h))}</span><span>${v}</span></div>`).join('') : '<div class="tiny">无属性数据</div>'}
-    </div>
-    <div class="sec"><h4>安全说明</h4>
-      <div class="tiny">本页面只能锁定/解锁，无法分解或销毁道具。${isProtected(it, TAGS, OPTS.protectTagged) ? '此件属于受保护范围，自动清理不会解锁它。' : ''}</div>
+    <div class="dBody">
+      <div class="tiny">${esc(it.rarityName)} · ${esc(it.category)} · ${esc(it.className)}</div>
+      <h2>${esc(it.name)}</h2>
+      <div class="tiny dMeta">${esc(it.owner)}${it.equipped ? ' · 已装备' : ''}${it.inLoadout ? ' · 配装中' : ''}${it.masterwork ? ' · 精铸' : ''}${it.crafted ? ' · 可塑形' : ''}${it.locked ? ' · 🔒 已锁定' : ''}</div>
+      <div class="dActions">
+        <button class="btn sm ${it.locked ? '' : 'primary'}" data-act="toggle-lock">${it.locked ? '🔓 解锁' : '🔒 锁定'}</button>
+        <label class="check"><input type="checkbox" data-tag="favorite" ${tag === 'favorite' ? 'checked' : ''} />收藏保护</label>
+        <label class="check"><input type="checkbox" data-tag="keep" ${tag === 'keep' ? 'checked' : ''} />保留</label>
+      </div>
+      ${group ? `<div class="sec"><h4>重复组 · ${group.items.length} 件</h4>
+        <div class="note">${it.id === group.best.id ? '★ 此件为本组推荐保留的最优装备' : `本组推荐保留：${esc(group.best.name)}（${group.best.power} · ${esc(group.best.owner)}）`}</div>
+        <div class="dGroupItems">${group.items
+          .map((g) => `<button class="btn sm ${g.id === it.id ? 'primary' : ''}" data-act="item" data-id="${esc(g.id)}">${g.id === group.best.id ? '★ ' : ''}${esc(g.name)} · ${g.power}</button>`)
+          .join('')}</div></div>` : ''}
+      ${sm ? (() => {
+        const names = ['枪管', '弹匣', 'Perk 1', 'Perk 2'];
+        return `<div class="sec"><h4>Starside PvE 评级 · ${esc(sm.grade)} 档 <span class="tiny">${esc(sm.label)} · 命中 ${sm.hits}/4</span></h4>
+          <div class="dRecList">${sm.rec.slots.slice(0, 4).map((opts, idx) =>
+            `<div class="dRecRow ${sm.detail[idx] ? 'hit' : ''}"><span>${names[idx] || `槽位 ${idx + 1}`}${sm.detail[idx] ? ' ✓' : ''}</span><span>${esc((opts || []).join(' / ') || '不限')}</span></div>`
+          ).join('')}</div>
+          <div class="tiny" style="margin-top:6px">来自 <a href="https://starside.work/" target="_blank" rel="noopener">Starside</a>（CC BY-NC-SA 4.0）</div>
+        </div>`;
+      })() : ''}
+      <div class="sec"><h4>特性 / Perk ${it.selectedPerks.length ? `<span class="tiny">${it.selectedPerks.length} 项</span>` : ''}</h4>
+        ${it.perkSlots.length
+          ? `<div class="dPerks">${it.perkSlots.map((p) => `<div class="dPerk">
+              ${p.plugIcon ? `<img src="https://www.bungie.net${esc(p.plugIcon)}" alt="" loading="lazy" />` : '<span class="dPerkDot"></span>'}
+              <div><small>${esc(p.category)}</small><b>${esc(p.selected)}</b></div>
+            </div>`).join('')}</div>`
+          : it.selectedPerks.length
+            ? it.selectedPerks.map((p) => `<div class="perk sel">${esc(p)}</div>`).join('')
+            : '<div class="tiny">无已选 Perk 数据</div>'}
+      </div>
+      <div class="sec"><h4>属性</h4>
+        ${stats.length
+          ? `<div class="dStats">${stats.map(([h, v]) =>
+              `<div class="dStat"><span>${esc(mf.statName(h))}</span><div class="dBar"><i style="width:${Math.min(100, Math.round((v / maxStat) * 100))}%"></i></div><b>${v}</b></div>`
+            ).join('')}</div>`
+          : '<div class="tiny">无属性数据</div>'}
+      </div>
+      <div class="sec"><h4>安全说明</h4>
+        <div class="tiny">本页面只能锁定/解锁，无法分解或销毁道具。${isProtected(it, TAGS, OPTS.protectTagged) ? '此件属于受保护范围，自动清理不会解锁它。' : ''}</div>
+      </div>
     </div>`;
 }
 
@@ -461,6 +640,28 @@ function onTabClick(e: Event): void {
     if (COLLAPSED.has(key)) COLLAPSED.delete(key);
     else COLLAPSED.add(key);
     renderDupes();
+  } else if (act === 'view-dim' || act === 'view-flat') {
+    VIEW = act === 'view-dim' ? 'dim' : 'flat';
+    renderVault(dupeIds());
+  } else if (act === 'dim-focus') {
+    const col = target.dataset.col || 'all';
+    FILTER.owner = FILTER.owner === col ? 'all' : col;
+    renderVault(dupeIds());
+  } else if (act === 'dim-col-toggle') {
+    const key = 'col:' + (target.dataset.col || '');
+    if (COLLAPSED.has(key)) COLLAPSED.delete(key);
+    else COLLAPSED.add(key);
+    renderVault(dupeIds());
+  } else if (act === 'dim-bucket') {
+    const key = `${target.dataset.col}|${target.dataset.bucket}`;
+    if (COLLAPSED_BUCKETS.has(key)) COLLAPSED_BUCKETS.delete(key);
+    else COLLAPSED_BUCKETS.add(key);
+    renderVault(dupeIds());
+  } else if (act === 'dim-more') {
+    const key = `${target.dataset.col}|${target.dataset.bucket}`;
+    if (EXPANDED_BUCKETS.has(key)) EXPANDED_BUCKETS.delete(key);
+    else EXPANDED_BUCKETS.add(key);
+    renderVault(dupeIds());
   } else if (act === 'select-all') {
     PLAN_SELECTED = new Set(PLAN.map(actionKey));
     renderPlan();

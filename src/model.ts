@@ -23,6 +23,7 @@ export interface D2Item {
   stats: Record<number, number>;
   selectedPerks: string[];
   slotPerks: string[];
+  perkSlots: Array<{ category: string; selected: string; plugIcon: string }>;
   masterwork: boolean;
   crafted: boolean;
   exotic: boolean;
@@ -97,11 +98,14 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
 
     const selectedPerks: string[] = [];
     const slotPerks: string[] = [];
+    const perkSlots: D2Item['perkSlots'] = [];
     let masterwork = false;
     let crafted = false;
     for (let i = 0; i < socketsRaw.length; i++) {
       const s = socketsRaw[i];
       const catHash = socketEntries[i]?.socketCategoryHash;
+      const catDef = manifest.tables.DestinySocketCategoryDefinition?.[String(catHash)];
+      const catName = manifest.nameOf(catDef);
       const isPerkCat = manifest.isPerkCategory(catHash);
       if (!s?.plugHash || !s.isEnabled) {
         if (isPerkCat) slotPerks.push('');
@@ -109,16 +113,24 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
       }
       const plugDef = manifest.def(s.plugHash);
       const plugName = manifest.nameOf(plugDef);
-      if (isPerkCat && s.isVisible) {
-        if (/masterwork|精铸/i.test(plugName)) masterwork = true;
-        else if (/^enhanced |强化/i.test(plugName)) crafted = true;
-        else if (plugName && !/default|empty|none/i.test(plugName)) {
+      const plugIcon = manifest.iconOf(plugDef);
+      if (isPerkCat) {
+        if (/masterwork|精铸|masterwork/i.test(plugName + ' ' + catName)) {
+          masterwork = true;
+          perkSlots.push({ category: catName || '精铸', selected: plugName, plugIcon });
+        } else if (/^enhanced |强化/i.test(plugName)) {
+          crafted = true;
+          perkSlots.push({ category: catName || '特性', selected: plugName, plugIcon });
           selectedPerks.push(plugName);
           slotPerks.push(plugName);
+        } else if (plugName && !/default|empty|none|默认|空/i.test(plugName)) {
+          selectedPerks.push(plugName);
+          slotPerks.push(plugName);
+          perkSlots.push({ category: catName || '特性', selected: plugName, plugIcon });
         } else {
           slotPerks.push('');
         }
-      } else if (/masterwork|精铸/i.test(plugName) && /masterwork/i.test(manifest.nameOf(manifest.tables.DestinySocketCategoryDefinition?.[String(catHash)]))) {
+      } else if (/masterwork|精铸/i.test(plugName + ' ' + catName)) {
         masterwork = true;
       }
     }
@@ -155,9 +167,10 @@ export function normalizeProfile(profile: any, manifest: Manifest): D2Item[] {
       stats,
       selectedPerks: [...new Set(selectedPerks)].sort(),
       slotPerks,
+      perkSlots,
       masterwork,
       crafted,
-      exotic: /exotic|异域/i.test(rarityName) || rarity === 5,
+      exotic: /exotic|异域/i.test(rarityName) || rarity === 6,
       quantity: it.quantity || 1,
     });
   }
